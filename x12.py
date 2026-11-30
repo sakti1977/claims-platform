@@ -28,7 +28,7 @@ STATUS_BY_CODE = {
 }
 
 
-def _value(text):
+def safe(text):
     text = str(text)
     for reserved in (ELEMENT, SUB_ELEMENT, SEGMENT_END, REPETITION):
         if reserved in text:
@@ -40,7 +40,7 @@ def _isa(sender, receiver, when, control, usage):
     if usage not in ("T", "P"):
         raise ValueError("usage must be T (test) or P (production)")
     fields = [
-        "00", "", "00", "", "ZZ", _value(sender), "ZZ", _value(receiver),
+        "00", "", "00", "", "ZZ", safe(sender), "ZZ", safe(receiver),
         when.strftime("%y%m%d"), when.strftime("%H%M"), REPETITION, VERSION,
         f"{control:09d}", "0", usage, SUB_ELEMENT,
     ]
@@ -82,7 +82,7 @@ def envelope(transactions, *, sender, receiver, when, control, functional_id="HC
         _check_transaction(_segments(tx))
     isa = _isa(sender, receiver, when, control, usage)
     gs = ELEMENT.join([
-        "GS", functional_id, _value(sender), _value(receiver),
+        "GS", functional_id, safe(sender), safe(receiver),
         when.strftime("%Y%m%d"), when.strftime("%H%M"), str(control), "X", guide,
     ]) + SEGMENT_END
     ge = f"GE{ELEMENT}{len(transactions)}{ELEMENT}{control}{SEGMENT_END}"
