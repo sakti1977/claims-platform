@@ -114,7 +114,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `migrations.py` — schema versions in `PRAGMA user_version`; steps run in order, and a file it cannot upgrade is refused with a message
 - `worker.py` — outbox worker: sends staged deliveries, settles unknown ones without resending, retries with backoff, and escalates to a person
 - `x12.py` — ISA/GS/ST envelopes with count and control-number checks, and 999 build and parse linked to the ledger
-- `x12_837p.py` — 837P professional claim builder for one subscriber: NPI check digit, ICD-10 and line validation, original, replacement and void frequencies, and REF*F8 for the payer claim number. It is not yet used by `Ledger.dispatch`.
+- `x12_837p.py` — 837P professional claim builder for one subscriber: NPI check digit, ICD-10 and line validation, original, replacement and void frequencies, and REF*F8 for the payer claim number. Pass `Ledger(path, formatter=ledger_formatter)` to send it: each delivery becomes an ISA/GS-wrapped 837P. The default formatter still sends the synthetic body.
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
 - `test_migrations.py`, `test_worker.py`, `test_x12.py` — tests for the three modules above
 - `docs/design.md` — implementation details and production design targets

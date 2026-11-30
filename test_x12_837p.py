@@ -11,7 +11,7 @@ CLAIM = {
     "patient_control": "ACCT1001",
     "submitter": {"name": "DEMO HOSPITAL", "id": "SUBMITTER01"},
     "receiver": {"name": "DEMO CLEARINGHOUSE", "id": "RECEIVER01"},
-    "payer": {"name": "DEMO PAYER", "id": "DEMOPAYER1"},
+    "payer_identity": {"name": "DEMO PAYER", "id": "DEMOPAYER1"},
     "billing": {
         "name": "DEMO HOSPITAL CLINIC",
         "npi": "1234567893",
@@ -144,7 +144,7 @@ class ValidationTests(unittest.TestCase):
         self.assertRefused(lambda c: c["lines"][0].update(cents=75.5), "cents")
 
     def test_reserved_separator_in_name_is_refused(self):
-        self.assertRefused(lambda c: c["payer"].update(name="DEMO*PAYER"), "reserved separator")
+        self.assertRefused(lambda c: c["payer_identity"].update(name="DEMO*PAYER"), "reserved separator")
 
     def test_patient_control_over_twenty_characters_is_refused(self):
         self.assertRefused(lambda c: c.update(patient_control="X" * 21), "20 characters")
