@@ -135,6 +135,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 ## Design notes
 
 - Claim revisions are keyed by hospital, source ID, and revision; conflicting payloads are rejected.
+- Corrections follow the payer outcome. A claim rejected at 277CA is resubmitted as a new original. After the 835, a correction is a replacement (frequency 7). `void()` (frequency 8) needs an 835 and a human approval. Replacements and voids name the payer claim they supersede in REF*F8. Existing SQLite files from earlier versions must be recreated: the delivery table changed.
 - Payer rule bundles are stored as immutable versions and activated through payer routing records.
 - Each scrub captures the rule version and route generation.
 - Dispatch is fenced against stale rule generations before sending.
