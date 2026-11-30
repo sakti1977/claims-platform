@@ -30,3 +30,10 @@ The code routes corrections by payer outcome. The payer's answer decides which p
 
 - Which MAC jurisdiction covers the client's providers?
 - Does the MAC or participant publish a UTN format for the client's jurisdiction? See the [CMS verification record](cms_verification.md), where the UTN format is still open.
+
+## Sources
+
+- X12 RFI 2398, replacement claims and RARC N142: https://x12.org/resources/requests-for-interpretation/rfi-2398-replacement-claims-rarc-n142
+- X12 remittance advice remark codes (N142): https://x12.org/codes/remittance-advice-remark-codes
+- Steady Medical Billing, rejected versus denied claims (2026): https://steadymedicalbilling.com/denied-vs-rejected-claims/
+- Adentris, CO-16 denial codes in behavioral health (N380, N142): https://blog.adentris.com/co-16-denial-code-behavioral-health/
