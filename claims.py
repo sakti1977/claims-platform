@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS response (
     body TEXT NOT NULL, delivery INTEGER REFERENCES delivery(id),
     PRIMARY KEY(sender, event_id)
 );
+CREATE TABLE IF NOT EXISTS approval (
+    delivery INTEGER PRIMARY KEY REFERENCES delivery(id), approver TEXT NOT NULL
+);
 """
 
 
@@ -138,7 +141,12 @@ class Ledger:
             ).fetchone()
             if row is None or row["state"] != "staged" or row["checked"] != row["active"]:
                 raise ValueError("Delivery must be staged under the active rule bundle")
-            body = format_demo_837(delivery_id, json.loads(row["claim_body"]))
+            claim = json.loads(row["claim_body"])
+            if requires_human_gate(claim) and not self.db.execute(
+                "SELECT 1 FROM approval WHERE delivery=?", (delivery_id,)
+            ).fetchone():
+                raise ValueError("Human approval required before dispatch")
+            body = format_demo_837(delivery_id, claim)
             self.db.execute(
                 "UPDATE delivery SET body=?, state='unknown' WHERE id=?",
                 (body, delivery_id),
@@ -183,13 +191,58 @@ class Ledger:
             )
             return match
 
+    def approve(self, delivery_id, approver):
+        with self.transaction():
+            self.db.execute(
+                "INSERT INTO approval VALUES (?, ?) ON CONFLICT(delivery) DO NOTHING",
+                (delivery_id, approver),
+            )
+
+    def dry_run_scrub(self, claim_id, proposed):
+        # Read-only: evaluates a proposed claim body under the active bundle, writes nothing.
+        row = self.db.execute(
+            """SELECT claim.payer, route.version, bundle.rules FROM claim
+            JOIN route USING(payer) JOIN bundle USING(version) WHERE claim.id=?""",
+            (claim_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Claim or active payer bundle missing")
+        return evaluate(proposed, json.loads(row["rules"]))
+
+    def find_unmatched_responses(self):
+        rows = self.db.execute(
+            "SELECT sender, event_id, kind FROM response WHERE delivery IS NULL ORDER BY rowid"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def explain(self, delivery_id):
         row = self.db.execute(
-            """SELECT scrub.version, scrub.findings FROM delivery
-            JOIN scrub ON scrub.id=delivery.scrub WHERE delivery.id=?""", (delivery_id,)
+            """SELECT delivery.state, scrub.version, scrub.findings,
+            EXISTS(SELECT 1 FROM approval WHERE approval.delivery=delivery.id) AS approved
+            FROM delivery JOIN scrub ON scrub.id=delivery.scrub WHERE delivery.id=?""",
+            (delivery_id,),
         ).fetchone()
-        return {"rule_version": row["version"], "findings": json.loads(row["findings"]),
-                "permission": "read-only evidence for exception triage"}
+        responses = self.db.execute(
+            "SELECT sender, event_id, kind FROM response WHERE delivery=? ORDER BY rowid",
+            (delivery_id,),
+        ).fetchall()
+        return {
+            "state": row["state"],
+            "rule_version": row["version"],
+            "findings": json.loads(row["findings"]),
+            "human_approved": bool(row["approved"]),
+            "responses": [dict(r) for r in responses],
+            "permission": "read-only evidence for exception triage",
+        }
+
+
+HUMAN_GATE_CENTS = 50_000  # claims at or above $500 need a human approver
+WRITE_OFF_TYPES = frozenset({"write_off"})
+
+
+def requires_human_gate(claim):
+    total = sum(line["cents"] for line in claim["lines"])
+    return total >= HUMAN_GATE_CENTS or claim.get("adjustment") in WRITE_OFF_TYPES
 
 
 def evaluate(claim, rules):
