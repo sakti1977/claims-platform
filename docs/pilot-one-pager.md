@@ -10,7 +10,7 @@ Claims fail in predictable ways: duplicate submissions, conflicting revisions, p
 
 ## What we bring
 
-A tested reference implementation of the control layer: a revisioned claim ledger, a deterministic scrubber with versioned payer rules, a durable dispatch outbox, response matching for 999, 277CA and 835, and a human gate on claims at or above $500. WISeR prior-authorization checks are included for Medicare pilots. The repo has 270 automated tests across its two suites, and the open items are listed in `docs/REMAINING.md`.
+A tested reference implementation of the control layer: a revisioned claim ledger, a deterministic scrubber with versioned payer rules, a durable dispatch outbox, response matching for 999, 277CA and 835, and a human gate on claims at or above $500. WISeR prior-authorization checks are included for Medicare pilots. The repo has 223 root tests and 103 WISeR tests, and the open items are listed in `docs/REMAINING.md`.
 
 ## Pilot scope
 
@@ -50,7 +50,7 @@ Timeline length is a placeholder until the client's sandbox and payer answers ar
 ## Risks
 
 - **Payer rules differ from the guide.** The N142 rule and the UTN format are open. Mitigation: per-payer configuration, confirmed in writing before go-live.
-- **837 content and 277CA/835 not built.** Envelopes and 999 handling exist. Mitigation: the first phase is the 837 content and 277CA/835 parsing for the pilot route; no live claims before it passes the sandbox.
+- **Pilot-route validation not done.** The 837P, 277CA and 835 readers exist and are tested on synthetic files, but not yet against a payer's test files or companion guide. Mitigation: the first phase is validating those formats on the pilot route; no live claims before it passes the sandbox.
 - **PHI exposure.** Mitigation: allowlisted agent context, BAA, and a security review before any real data.
 
 ## Commercials
