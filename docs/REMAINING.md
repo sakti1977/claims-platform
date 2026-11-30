@@ -2,7 +2,7 @@
 
 Status as of 30 November 2026. This list is the single place that says what is still open, why it matters, and where in the repo it lives. Items marked **Decision** need a person to choose; **Build** needs code; **Measure** needs client data.
 
-Verified on Python 3.11 and 3.13: 244 root tests and 103 WISeR tests pass; `python -m unittest` runs 141 tests. CI covers 3.10 to 3.13 (not yet run on GitHub for this change).
+Verified on Python 3.11 and 3.13: 256 root tests and 103 WISeR tests pass; `python -m unittest` runs 153 tests. CI covers 3.10 to 3.13 (not yet run on GitHub for this change).
 
 ## A. Regulatory and payer decisions
 
@@ -25,7 +25,7 @@ Verified on Python 3.11 and 3.13: 244 root tests and 103 WISeR tests pass; `pyth
 | B3 | EHR intake adapters. Intake today takes a dictionary. | Each hospital EHR needs its own mapping. | `claims.py` (`Ledger.intake`); `docs/design.md` | Build |
 | B4 | Authorization and audit trail. | Required before any real user touches the system. | Not in the repo | Build |
 | B5 | Worker scheduling. **Done:** `worker.py` drains the outbox, retries with backoff, never resends an unconfirmed delivery, and escalates. **Still open:** a scheduled process (cron or systemd) that runs it, and a lock if more than one worker is ever started. | Without a scheduled process, staged claims wait until someone runs the worker. | `worker.py`; `claims.py` (outbox and `dispatch`) | Build |
-| B6 | Reconciliation work queue for unmatched responses. Responses are saved, but no queue works them. | Unmatched 835s need a human path. | `claims.py` (response processor); `docs/design.md` | Build |
+| B6 | **Done.** Reconciliation for unmatched responses. A 277CA or 835 that arrives before its claim is sent is now matched when the claim is dispatched, by payer and patient control number (unless a person dismissed it). `Ledger.review_queue()` lists what is still unmatched with its candidate deliveries; `link_response` attaches one to a sent delivery, and a different patient control number needs a stated reason; `dismiss_response` closes one with a reason. Decisions are recorded in the `review` table (schema version 3). **Still open:** who works the queue and in what tool (no UI); a timestamp and audit trail for each decision (B4). | Unmatched responses no longer wait without a human path. | `claims.py` (`review_queue`, `link_response`, `dismiss_response`, `_link_responses`) | Build (done)
 | B7 | Operational metrics and alerts for the production targets. | The targets cannot be tracked without them. | Not in the repo; targets in `docs/design.md` and the README | Build |
 | B8 | Load test against the 50 and 150 claims per second targets. | The targets are engineering goals, not measured results. | `docs/design.md` (production targets) | Measure |
 | B9 | Effective-dated edit imports from authoritative sources. Bundles are versioned, but nothing imports them. | Rule updates are manual today. | `claims.py` (rule bundles, `publish` and `activate`) | Build |

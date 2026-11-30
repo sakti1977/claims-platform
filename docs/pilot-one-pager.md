@@ -10,7 +10,7 @@ Claims fail in predictable ways: duplicate submissions, conflicting revisions, p
 
 ## What we bring
 
-A tested reference implementation of the control layer: a revisioned claim ledger, a deterministic scrubber with versioned payer rules, a durable dispatch outbox, response matching for 999, 277CA and 835, and a human gate on claims at or above $500. WISeR prior-authorization checks are included for Medicare pilots. The repo has 244 root tests and 103 WISeR tests, and the open items are listed in `docs/REMAINING.md`.
+A tested reference implementation of the control layer: a revisioned claim ledger, a deterministic scrubber with versioned payer rules, a durable dispatch outbox, response matching for 999, 277CA and 835, and a human gate on claims at or above $500. WISeR prior-authorization checks are included for Medicare pilots. The repo has 256 root tests and 103 WISeR tests, and the open items are listed in `docs/REMAINING.md`.
 
 ## Pilot scope
 
