@@ -78,11 +78,15 @@ def encode(value):
 
 
 class Ledger:
-    def __init__(self, path, checks=(), denial_router=None):
+    def __init__(self, path, checks=(), denial_router=None, formatter=None):
         # checks: extra scrub rules, each a function claim -> list of finding strings.
         # denial_router: classifies 835 lines; it also validates them when they arrive.
+        # formatter: builds the outbound transaction, called as
+        #   formatter(delivery_id, claim, kind=..., replaces=...). Defaults to the
+        #   synthetic body. Production passes x12_837p.ledger_formatter.
         self.checks = tuple(checks)
         self.denial_router = denial_router
+        self.formatter = formatter
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
@@ -298,7 +302,8 @@ class Ledger:
                         "The payer claim number for the claim being replaced is unknown; "
                         "wait for the 277CA or 835 that carries it"
                     )
-            body = format_demo_837(delivery_id, claim, kind=row["kind"], replaces=replaces)
+            build = self.formatter or format_demo_837
+            body = build(delivery_id, claim, kind=row["kind"], replaces=replaces)
             self.db.execute(
                 "UPDATE delivery SET body=?, state='unknown' WHERE id=?",
                 (body, delivery_id),

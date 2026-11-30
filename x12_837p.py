@@ -20,7 +20,7 @@ Expected claim shape (all values are plain text; reserved separators are rejecte
       "patient_control": "ACCT1001",             # CLM01, up to 20 characters
       "submitter": {"name": ..., "id": ...},     # 1000A, id is the ETIN
       "receiver": {"name": ..., "id": ...},      # 1000B, the clearinghouse
-      "payer": {"name": ..., "id": ...},         # 2010BB
+      "payer_identity": {"name": ..., "id": ...},  # 2010BB; "payer" is the ledger route key
       "billing": {"name": ..., "npi": ..., "tax_id": ...,
                   "address": {"line1", "city", "state", "zip"},
                   "contact": {"name": ..., "phone": ...}},   # 2010AA and 1000A PER
@@ -37,7 +37,7 @@ import re
 from datetime import datetime
 
 from claims import CLAIM_FREQUENCY
-from x12 import ELEMENT, SEGMENT_END, SUB_ELEMENT, safe
+from x12 import ELEMENT, SEGMENT_END, SUB_ELEMENT, envelope, safe
 
 MAX_DIAGNOSES = 12
 MAX_LINES = 50
@@ -128,7 +128,7 @@ def build_837p(claim, *, control, when, kind="original", payer_claim_number=None
         raise ValueError("patient_control is longer than 20 characters")
     submitter = _need(claim, "submitter", "claim")
     receiver = _need(claim, "receiver", "claim")
-    payer = _need(claim, "payer", "claim")
+    payer = _need(claim, "payer_identity", "claim")
     billing = _need(claim, "billing", "claim")
     subscriber = _need(claim, "subscriber", "claim")
     contact = _need(billing, "contact", "billing")
@@ -223,3 +223,25 @@ def build_837p(claim, *, control, when, kind="original", payer_claim_number=None
 
     segments.append(_el("SE", str(len(segments) + 1), control))
     return SEGMENT_END.join(segments) + SEGMENT_END
+
+
+def ledger_formatter(delivery_id, claim, *, kind="original", replaces=None):
+    """Adapter for Ledger(formatter=...): one dispatched delivery becomes one interchange.
+
+    The claim must carry submitted_at (YYYY-MM-DDTHH:MM). That fixes the envelope date and
+    time, so the stored body is the same every time it is built. The clearinghouse
+    compares digests of that body on reconcile.
+
+    replaces is the payer's claim control number for a replacement or void (REF*F8). The
+    ledger supplies it; the delivery ID is used only as the control number.
+    """
+    if not 0 < delivery_id < 10000:
+        raise ValueError("delivery IDs must be 1 to 9999 to fit the four-digit control number")
+    try:
+        when = datetime.strptime(claim.get("submitted_at"), "%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError):
+        raise ValueError("submitted_at must be YYYY-MM-DDTHH:MM") from None
+    transaction = build_837p(claim, control=f"{delivery_id:04d}", when=when, kind=kind,
+                             payer_claim_number=replaces)
+    return envelope([transaction], sender=claim["submitter"]["id"], receiver=claim["receiver"]["id"],
+                    when=when, control=delivery_id)
