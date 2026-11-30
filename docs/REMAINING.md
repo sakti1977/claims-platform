@@ -1,0 +1,60 @@
+# What remains
+
+Status as of 30 November 2026. This list is the single place that says what is still open, why it matters, and where in the repo it lives. Items marked **Decision** need a person to choose; **Build** needs code; **Measure** needs client data.
+
+Verified on Python 3.11 and 3.13: 167 root tests and 103 WISeR tests pass; `python -m unittest` runs 64 tests. CI covers 3.10 to 3.13 (not yet run on GitHub for this change).
+
+## A. Regulatory and payer decisions
+
+| # | Item | Why it matters | Where | Type |
+|---|---|---|---|---|
+| A1 | UTN character format is unresolved. Sources conflict on digits versus alphanumeric, and the JF rule on the leading zero and third character is jurisdiction-specific. The code checks length only. | A wrong format rule can hold valid claims or pass invalid ones. | `docs/cms_verification.md` (open item 1); `wiser/utn.py` | Decision |
+| A2 | Epidural LCD dependency is routed to review and not encoded. It needs LCDs L39015, L39240 and L36920. | Epidural claims can be scoped wrongly until encoded. | `docs/cms_verification.md` (open item 3); `wiser/test_cms_verification.py` (comment near line 28) | Build |
+| A3 | N142 remittance rule: payer guides and the X12 remark code disagree on resubmitting denied claims. | Decides whether a denial is corrected by replacement or by a new original. | `docs/adoption_questions.md` section 1; `docs/cms_verification.md` (open item 4) | Decision, per payer |
+| A4 | The Appendix B transcription came from a PDF text extraction. Each code still needs checking against the source PDF. | A transcription error changes which claims are in scope. | `wiser/appendix_b.py` (header note) | Measure |
+| A5 | The associated-code appendix is Appendix C, not B. The code does not depend on it, but the docs need a check. | Low risk; avoids a wrong citation. | `docs/cms_verification.md` (open item 2) | Doc check |
+| A6 | Each payer must answer the adoption questions: resubmission, voids, acknowledgments, filing windows, and the UTN format for its jurisdiction. | Payer answers set the configuration; they are not shared code. | `docs/adoption_questions.md` | Decision, per payer |
+
+## B. Engineering build
+
+| # | Item | Why it matters | Where | Type |
+|---|---|---|---|---|
+| B1 | Real X12 5010 translators. **Partly done:** ISA/GS/ST/SE/GE/IEA envelopes with count and control checks, and 999 build and parse (`x12.py`). **Still open:** the 837P and 837I content (required NPI, subscriber and diagnosis loops, which the synthetic body lacks), and 277CA and 835 parsing. | Nothing can be sent to or read from a real payer yet. | `x12.py`; `claims.py` (`format_demo_837`, `SimulatedClearinghouse`); `docs/design.md` "Production integration scope" | Build |
+| B2 | Clearinghouse or gateway adapter with real status contracts and deduplication. | Lost-receipt recovery is only tested against the simulator. | `claims.py` (`SimulatedClearinghouse`) | Build |
+| B3 | EHR intake adapters. Intake today takes a dictionary. | Each hospital EHR needs its own mapping. | `claims.py` (`Ledger.intake`); `docs/design.md` | Build |
+| B4 | Authorization and audit trail. | Required before any real user touches the system. | Not in the repo | Build |
+| B5 | Worker scheduling. **Done:** `worker.py` drains the outbox, retries with backoff, never resends an unconfirmed delivery, and escalates. **Still open:** a scheduled process (cron or systemd) that runs it, and a lock if more than one worker is ever started. | Without a scheduled process, staged claims wait until someone runs the worker. | `worker.py`; `claims.py` (outbox and `dispatch`) | Build |
+| B6 | Reconciliation work queue for unmatched responses. Responses are saved, but no queue works them. | Unmatched 835s need a human path. | `claims.py` (response processor); `docs/design.md` | Build |
+| B7 | Operational metrics and alerts for the production targets. | The targets cannot be tracked without them. | Not in the repo; targets in `docs/design.md` and the README | Build |
+| B8 | Load test against the 50 and 150 claims per second targets. | The targets are engineering goals, not measured results. | `docs/design.md` (production targets) | Measure |
+| B9 | Effective-dated edit imports from authoritative sources. Bundles are versioned, but nothing imports them. | Rule updates are manual today. | `claims.py` (rule bundles, `publish` and `activate`) | Build |
+| B10 | Agent layer beyond the policy. `agent_policy.py` and `agent_context.py` are deterministic; there is no production model call path. | The agent design is not yet tested in use. | `agent_policy.py`; `agent_context.py` | Build |
+| B11 | Repo has no license file. | Nobody can legally use or copy the code until one is chosen. | Repo root | Decision |
+
+## C. Measurements the sample cannot provide
+
+| # | Item | Why it matters | Where | Type |
+|---|---|---|---|---|
+| C1 | Clean claim rate. The sample uses 85%, which is a placeholder. | It sizes the manual-review queue. Measure it with one definition. | `docs/assumptions.md` | Measure, client data |
+| C2 | Model tier accuracy and cost. The tier mapping in `classify()` has not been measured. | A cheap tier is only safe where accuracy is measured. The docstring now says so. | `model_router.py`; `docs/assumptions.md` (router section) | Measure |
+| C3 | Dates in the 2026 standards section of the agent chapter (MCP, A2A, ADK and others) are not verified. | Wrong dates in a published chapter damage credibility. | Google Doc "The Architecture of AI Agents" (not in this repo) | Doc check |
+
+## D. Compliance and commercial
+
+| # | Item | Why it matters | Where | Type |
+|---|---|---|---|---|
+| D1 | HIPAA and security review. PHI handling is designed as an allowlist, not reviewed. | Required before any real claim data is used. | `agent_context.py` (allowlist) | Decision |
+| D2 | Business associate agreement and data-handling terms with each pilot client. | Required before real data. | Not in the repo | Decision |
+| D3 | Pilot scope and price. | The client needs a fixed scope to approve. | `docs/pilot-one-pager.md` | Decision |
+
+## Done in this pass
+
+- Removed the four local SQLite files from the working tree. They were gitignored and are now in `/home/claude/archive/claims-platform-local-db/`, outside the repo.
+- Removed `__pycache__` and `.pytest_cache` folders.
+- Extended `.gitignore` for pytest, `*.pyc`, egg-info and macOS files.
+- Added `requirements-dev.txt` and a CI workflow that runs both suites on Python 3.10 to 3.13.
+- Corrected the README unit test count (20 to 37) and linked the new docs.
+- Corrected the `model_router.py` docstring. It said an eval harness checks the tier mapping. No such check exists; `test_agent_claims.py` tests trap scenarios only.
+- Added schema versioning (`migrations.py`). The ledger records `PRAGMA user_version`, upgrades files in place, and refuses files it cannot read, with a message. The outbox table is version 2.
+- Added the outbox worker (`worker.py`) with 9 tests. A mutation check that disabled escalation made two of them fail, so the tests exercise the logic.
+- Added X12 envelopes and 999 handling (`x12.py`) with 12 tests. A 999 links to the delivery it acknowledges through `Ledger.receive`.

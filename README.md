@@ -66,7 +66,9 @@ python -m pytest -q          # root suite: ledger, agent guide, scenario tests
 python -m pytest -q wiser    # WISeR claim checks, denial queues, remedies
 ```
 
-`python -m unittest -v` runs the root scenario and agent guide tests (20 tests). It does not discover the `wiser/` tests, so run those with pytest.
+`python -m unittest -v` runs the root scenario and agent guide tests (64 tests). It does not discover the `wiser/` tests, so run those with pytest.
+
+CI runs both pytest suites on Python 3.10 to 3.13 for every push and pull request (`.github/workflows/tests.yml`).
 
 ### Try the SQLite implementation
 
@@ -109,20 +111,25 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `model_router.py` — routes held claims to a model tier by complexity
 - `agent_context.py` — allowlisted, PHI-free view of a claim for agent prompts
 - `wiser/` — WISeR UTN, scope, denial, and remedy checks on synthetic claims; `wiser/ledger_gate.py` runs the WISeR verdict inside the ledger's scrub, so a WISeR problem holds the claim; `wiser/denial_gate.py` routes 835 remittance lines to work queues and validates them on arrival
+- `migrations.py` — schema versions in `PRAGMA user_version`; steps run in order, and a file it cannot upgrade is refused with a message
+- `worker.py` — outbox worker: sends staged deliveries, settles unknown ones without resending, retries with backoff, and escalates to a person
+- `x12.py` — ISA/GS/ST envelopes with count and control-number checks, and 999 build and parse linked to the ledger
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
+- `test_migrations.py`, `test_worker.py`, `test_x12.py` — tests for the three modules above
 - `docs/design.md` — implementation details and production design targets
 - `docs/claims-workflow.html` — interactive workflow replay
 
 ## Design notes
 
 - Claim revisions are keyed by hospital, source ID, and revision; conflicting payloads are rejected.
-- Corrections follow the payer outcome. A claim rejected at 277CA is resubmitted as a new original. After the 835, a correction is a replacement (frequency 7). `void()` (frequency 8) needs an 835 and a human approval. Replacements and voids name the payer claim they supersede in REF*F8. Existing SQLite files from earlier versions must be recreated: the delivery table changed.
+- Corrections follow the payer outcome. A claim rejected at 277CA is resubmitted as a new original. After the 835, a correction is a replacement (frequency 7). `void()` (frequency 8) needs an 835 and a human approval. Replacements and voids name the payer claim they supersede in REF*F8. Files created before schema versioning are refused with a message if they lack the delivery sequencing columns; recreate those. Versioned files upgrade in place when the ledger opens.
 - Payer rule bundles are stored as immutable versions and activated through payer routing records.
 - Each scrub captures the rule version and route generation.
 - Dispatch is fenced against stale rule generations before sending.
 - The outbox stores the exact synthetic payload before transport.
 - Response events are saved even when no delivery can be matched.
 - `Ledger.explain()` exposes read-only rule evidence for future human or AI-assisted triage.
+- `OutboxWorker(ledger, gateway).run_once()` sends staged deliveries. A delivery whose send was not confirmed is never sent again; the worker only checks the gateway. After `max_attempts`, it is escalated for a person. Run one worker per ledger file, on a schedule.
 
 ## Scale and production targets
 
@@ -142,7 +149,7 @@ These are engineering targets, not measured benchmark results.
 
 ## Scope and limitations
 
-This repository is a reference and simulation. It does not include production EHR adapters, licensed X12 tooling, real payer mappings, authentication, deployment infrastructure, or a complete 5010 implementation.
+This repository is a reference and simulation. It does not include production EHR adapters, licensed X12 tooling, real payer mappings, authentication, deployment infrastructure, or a complete 5010 implementation. X12 support covers envelopes and 999 acknowledgments only; 837 content, 277CA and 835 are not parsed or validated.
 
 Use the implementation to study transaction boundaries and failure handling. Replace the synthetic envelope and response dictionaries with validated production translators and regulated partner integrations before real-world use.
 
@@ -150,3 +157,6 @@ Use the implementation to study transaction boundaries and failure handling. Rep
 
 - [Design and production targets](docs/design.md)
 - [Claims workflow replay](docs/claims-workflow.html)
+- [What remains, and where it lives](docs/REMAINING.md)
+- [Pilot scope one-pager](docs/pilot-one-pager.md)
+- [Payer adoption questions](docs/adoption_questions.md) and [sample assumptions](docs/assumptions.md)
