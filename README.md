@@ -126,7 +126,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `agent_policy.py` — dry-run decision: hold, commit candidate, or escalate
 - `model_router.py` — routes held claims to a model tier by complexity
 - `agent_context.py` — allowlisted, PHI-free view of a claim for agent prompts
-- `wiser/` — WISeR UTN, scope, denial, and remedy checks on synthetic claims
+- `wiser/` — WISeR UTN, scope, denial, and remedy checks on synthetic claims; `wiser/ledger_gate.py` runs the WISeR verdict inside the ledger's scrub, so a WISeR problem holds the claim
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
 - `learning/` — FastAPI, PostgreSQL, worker, and Docker Compose lab; it reuses the 837 formatter from `claims.py` but keeps its own state machine
 - `docs/design.md` — implementation details and production design targets
