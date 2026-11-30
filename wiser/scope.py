@@ -2,20 +2,23 @@
 
 Scope is a (HCPCS x ICD-10 x place of service x state x date) test, not a flat code list.
 Rules come from the WISeR research notes (Appendix A as of 24 Jul 2026, CR 14205 program
-numbers, the 6 Apr 2026 code change, and the 2026 exclusions).
+numbers, the 6 Apr 2026 code change, the 2026 exclusions) and Appendix B (ICD-10 indications,
+as of 24 Apr 2026, in appendix_b.py).
 
 Known gaps, deliberately not guessed:
-  - Appendix B ICD-10 indications were not retrieved. Codes marked `needs_dx_check` return
-    NEEDS_REVIEW unless the caller supplies the diagnosis list and the indication set.
   - Deep brain stimulation (NCD 160.24) and percutaneous lumbar decompression (NCD 150.13)
     were deferred in April 2026, so no rules are active for them.
   - Gold carding is not published, so no exemption logic is applied.
+  - Appendix B covers only three categories. Knee arthroscopy (29877) has no Appendix B
+    table, so it is decided on state and code alone.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from enum import Enum
+
+from appendix_b import TABLE_B1_VNS, TABLE_B2_SACRAL, TABLE_B3_SKIN_SUBSTITUTE
 
 PARTICIPANT_STATES = frozenset({"TX", "OK", "NJ", "OH", "WA", "AZ"})
 SKIN_SUBSTITUTE_STATES = frozenset({"NJ", "OH", "OK", "TX"})
@@ -47,25 +50,26 @@ class CodeRule:
     cr14205_program: int
     codes: frozenset[str]
     states: frozenset[str] = PARTICIPANT_STATES
-    needs_dx_check: bool = False
-    requires_codes: frozenset[str] = frozenset()  # must be billed alongside
-    effective_from: date | None = None  # for codes added later
-    excluded_if_codes: frozenset[str] = frozenset()
+    indication_table: frozenset[str] | None = None  # Appendix B diagnoses, if any
+    requires_codes: frozenset[str] = frozenset()    # must be billed alongside
+    effective_from: date | None = None              # for codes added later
 
 
 RULES: tuple[CodeRule, ...] = (
     CodeRule("Arthroscopic lavage/debridement, osteoarthritic knee", 520,
-             frozenset({"29877"}), needs_dx_check=True),
+             frozenset({"29877"})),
     CodeRule("Induced lesions of nerve tracts", 516, frozenset({"64605", "64610"})),
-    CodeRule("Vagus nerve stimulation", 515, frozenset({"64568"}), needs_dx_check=True),
+    CodeRule("Vagus nerve stimulation", 515, frozenset({"64568"}),
+             indication_table=TABLE_B1_VNS),
     CodeRule("Phrenic nerve stimulator", 513, frozenset({"33276", "33277"})),
     CodeRule("Electrical nerve stimulators", 511, frozenset({"63655"})),
     CodeRule("Incontinence control devices", 522,
              frozenset({"53440", "53445", "53451", "53452", "57288"})),
     CodeRule("Sacral nerve stimulation, urinary incontinence", 512,
-             frozenset({"64561"}), requires_codes=frozenset({"64590"})),
+             frozenset({"64561"}), indication_table=TABLE_B2_SACRAL,
+             requires_codes=frozenset({"64590"})),
     CodeRule("Sacral nerve stimulation, urinary incontinence", 512,
-             frozenset({"64581"})),
+             frozenset({"64581"}), indication_table=TABLE_B2_SACRAL),
     CodeRule("Diagnosis and treatment of impotence", 523,
              frozenset({"54400", "54401", "54405"})),
     CodeRule("Percutaneous vertebral augmentation", 518,
@@ -78,7 +82,7 @@ RULES: tuple[CodeRule, ...] = (
              frozenset({"C8007", "C8011"}), effective_from=HYPOGLOSSAL_C_CODE_EFFECTIVE),
     CodeRule("Skin substitutes / CTPs, lower-extremity wounds", 525,
              frozenset({"15271", "15272", "15273", "15274", "15275", "15276", "15277", "15278"}),
-             states=SKIN_SUBSTITUTE_STATES),
+             states=SKIN_SUBSTITUTE_STATES, indication_table=TABLE_B3_SKIN_SUBSTITUTE),
 )
 
 
@@ -89,13 +93,11 @@ def evaluate_line(
     date_of_service: date,
     billed_codes: frozenset[str] = frozenset(),
     diagnoses: frozenset[str] = frozenset(),
-    indication_codes: frozenset[str] | None = None,
 ) -> ScopeResult:
     """Decide scope for one claim line.
 
-    billed_codes: all HCPCS/CPT codes on the claim, used for paired-code rules.
-    diagnoses: ICD-10 codes on the claim.
-    indication_codes: Appendix B indications for needs_dx_check codes. None means not supplied.
+    billed_codes: all HCPCS/CPT codes on the claim, for paired-code rules.
+    diagnoses: all ICD-10-CM codes on the claim, for Appendix B and exclusions.
     """
     state = state.upper()
     if state not in PARTICIPANT_STATES:
@@ -117,11 +119,11 @@ def evaluate_line(
         if hcpcs == "64568" and (diagnoses & EXCLUDED_DX_FOR_VAGUS):
             return ScopeResult(ScopeStatus.OUT_OF_SCOPE, rule.category,
                                "64568 with G47.33 is excluded")
-        if rule.needs_dx_check:
-            if indication_codes is None:
+        if rule.indication_table is not None:
+            if not diagnoses:
                 return ScopeResult(ScopeStatus.NEEDS_REVIEW, rule.category,
-                                   f"{hcpcs} needs the Appendix B indication list to decide")
-            if not (diagnoses & indication_codes):
+                                   f"{hcpcs} needs diagnoses to check Appendix B")
+            if not (diagnoses & rule.indication_table):
                 return ScopeResult(ScopeStatus.OUT_OF_SCOPE, rule.category,
                                    f"{hcpcs} has no Appendix B indication on the claim")
         return ScopeResult(ScopeStatus.IN_SCOPE, rule.category,
