@@ -126,12 +126,25 @@ class Ledger:
                     (claim_id, run, state, head["id"]),
                 )
                 return findings, head["id"]
-            # The head was received: the payer already has this claim.
-            if row["body"] == head["claim_body"]:
+            # The head was received by the gateway. Its payer outcome decides the next link.
+            if head["kind"] == "void":
+                if row["revision"] <= head["revision"]:
+                    raise ValueError("Revision must be newer than the one voided")
+                return findings, self._insert_delivery(
+                    claim_id, row, run, state, "original", head["seq"] + 1, head["id"]
+                )
+            if row["body"] == head["claim_body"] and self._payer_outcome(head["id"]) != "rejected":
                 return findings, head["id"]
             if row["revision"] <= head["revision"]:
                 raise ValueError("Revision must be newer than the one already sent")
-            kind = "original" if head["kind"] == "void" else "replacement"
+            outcome = self._payer_outcome(head["id"])
+            if outcome == "rejected":
+                # Rejected at 277CA: the payer never entered the claim, so resubmit as new.
+                kind = "original"
+            elif outcome == "adjudicated":
+                kind = "replacement"
+            else:
+                raise ValueError("Wait for the 835 before replacing: the payer has not adjudicated this claim")
             return findings, self._insert_delivery(
                 claim_id, row, run, state, kind, head["seq"] + 1, head["id"]
             )
@@ -150,6 +163,13 @@ class Ledger:
             head = self._chain_head(target["hospital"], target["source"], target["payer"])
             if head["id"] != target["id"] or target["state"] != "received":
                 raise ValueError("Only the latest received delivery can be voided")
+            if target["kind"] == "void":
+                raise ValueError("This delivery is already a void")
+            outcome = self._payer_outcome(target["id"])
+            if outcome == "rejected":
+                raise ValueError("A claim rejected at 277CA is not in the payer's system; correct and resubmit instead")
+            if outcome != "adjudicated":
+                raise ValueError("Void only after the payer adjudicates the claim (835)")
             run = self.db.execute(
                 "INSERT INTO scrub(claim,version,generation,findings) VALUES (?,?,?,?)",
                 (target["claim"], target["version"], target["generation"], encode([])),
@@ -157,6 +177,22 @@ class Ledger:
             return self._insert_delivery(
                 target["claim"], target, run, "staged", "void", target["seq"] + 1, target["id"]
             )
+
+    def _payer_outcome(self, delivery_id):
+        # Derived from linked responses. An 835 means adjudicated; otherwise the
+        # 277CA status says whether the payer accepted the claim into processing.
+        rows = self.db.execute(
+            "SELECT kind, json_extract(body,'$.status') AS status FROM response WHERE delivery=?",
+            (delivery_id,),
+        ).fetchall()
+        pairs = {(r["kind"], r["status"]) for r in rows}
+        if any(kind == "835" for kind, _ in pairs):
+            return "adjudicated"
+        if ("277CA", "accepted") in pairs:
+            return "accepted"
+        if ("277CA", "rejected") in pairs:
+            return "rejected"
+        return "none"
 
     def _chain_head(self, hospital, source, payer):
         return self.db.execute(
@@ -236,6 +272,8 @@ class Ledger:
         kind = event["kind"]
         if kind not in {"999", "277CA", "835"}:
             raise ValueError("Unsupported response kind")
+        if kind == "277CA" and event.get("status") not in {"accepted", "rejected"}:
+            raise ValueError("277CA must carry status accepted or rejected")
         key = (event["sender"], event["id"])
         body = encode(event)
         with self.transaction():
@@ -312,6 +350,7 @@ class Ledger:
             "rule_version": row["version"],
             "findings": json.loads(row["findings"]),
             "human_approved": self._approved(delivery_id, row["claim_body"]),
+            "payer_outcome": self._payer_outcome(delivery_id),
             "responses": [dict(r) for r in responses],
             "permission": "read-only evidence for exception triage",
         }
