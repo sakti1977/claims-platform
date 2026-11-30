@@ -91,6 +91,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("at least 1", err.getvalue())
 
+    def test_http_gateway_needs_a_url_and_a_token_in_the_environment(self):
+        err = io.StringIO()
+        self.assertEqual(main(["--db", self.db, "--gateway", "http", "--gateway-url", "https://gw.example"],
+                              err=err, environ={}), 2)
+        self.assertIn("CLAIMS_GATEWAY_TOKEN", err.getvalue())
+
+    def test_http_gateway_refuses_plain_http_to_a_remote_host(self):
+        err = io.StringIO()
+        code = main(["--db", self.db, "--gateway", "http", "--gateway-url", "http://gw.example",
+                     ], err=err, environ={"CLAIMS_GATEWAY_TOKEN": "t"})
+        self.assertEqual(code, 2)
+        self.assertIn("https", err.getvalue())
+
+    def test_simulated_gateway_needs_its_database(self):
+        err = io.StringIO()
+        self.assertEqual(main(["--db", self.db, "--gateway", "simulated"], err=err), 2)
+
     def test_main_rejects_an_unknown_gateway(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             main(["--db", self.db, "--gateway", "production", "--gateway-db", self.gateway_db])
