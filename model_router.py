@@ -1,7 +1,8 @@
 """Route agent work to a model tier by complexity.
 
-Tiers are chosen by deterministic rules, and the mapping is checked by the eval harness,
-so the cheap tier is only used where measured accuracy supports it.
+Tiers are chosen by deterministic rules. The tier mapping is a design assumption: it has
+not been measured for accuracy or cost. Do not treat the cheap tier as safe for production
+work until it has been measured on the client's own claims. See docs/REMAINING.md.
 """
 
 CHEAP = "claude-haiku-5-5"

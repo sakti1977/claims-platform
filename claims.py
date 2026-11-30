@@ -3,6 +3,8 @@ import json
 import sqlite3
 from contextlib import contextmanager
 
+from migrations import SchemaError, migrate
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bundle (
@@ -44,6 +46,31 @@ CREATE TABLE IF NOT EXISTS approval (
 );
 """
 
+# Version 2: retry state for the outbox worker (worker.py). Kept apart from delivery so
+# the state machine in Ledger does not change.
+OUTBOX_SCHEMA = """
+CREATE TABLE IF NOT EXISTS outbox (
+    delivery INTEGER PRIMARY KEY REFERENCES delivery(id),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt REAL NOT NULL DEFAULT 0,
+    last_error TEXT,
+    escalated INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA)]
+
+
+def _check_legacy_shape(db):
+    # Files written before schema versioning report user_version 0. A delivery table
+    # without the sequencing columns cannot be upgraded in place, so refuse it clearly.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(delivery)")}
+    if columns and not {"kind", "seq", "supersedes"} <= columns:
+        raise SchemaError(
+            "This ledger file predates delivery sequencing and cannot be upgraded in place. "
+            "Recreate it; see the README."
+        )
+
 
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -58,7 +85,7 @@ class Ledger:
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(SCHEMA)
+        migrate(self.db, MIGRATIONS, legacy_check=_check_legacy_shape)
 
     @contextmanager
     def transaction(self):

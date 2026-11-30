@@ -1,5 +1,9 @@
 __pycache__/
+*.pyc
 *.db
 *.db-*
 .venv/
+.pytest_cache/
+*.egg-info/
+.DS_Store
 
