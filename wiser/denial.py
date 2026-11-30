@@ -10,8 +10,9 @@ Codes come from CR 14205 / Transmittal 13652, as recorded in the research notes:
   CARC 39 + RARC N210      claim denied after a non-affirmed request (MSN 16.72); may appeal
   CARC 16 + RARC M62       additional documentation request not answered (MSN 16.74)
   CARC 284 + RARC MA130    UTN mismatch on the claim (MSN 16.xx, claim correction)
-  CARC 50 + MSN 16.26      associated service denied because its primary WISeR service was not
-                           affirmed or denied (POS 11, 12, 19, 22, 24 only)
+  CARC 50 + MSN 16.26      associated service denied by CWF edit 710D / IUR 710D when the primary
+                           UTN is non-affirmed or no PAR was submitted. CWF applies the edit only
+                           to POS 11, 12, 19, 22, 24 (Transmittal 13652 BR 14205.33.1, 14205.34).
 
 No WISeR-specific CARC or RARC exists, so a denial that matches none of these rules goes to
 MANUAL_REVIEW rather than being guessed.
@@ -69,8 +70,14 @@ def classify_line(line: LineAdjudication) -> DenialClass:
                            "Correct the UTN value or placement and resubmit the claim")
 
     if line.carc == "50" and line.msn == "16.26":
-        if line.place_of_service and line.place_of_service not in ASSOCIATED_POS:
-            flags.append(f"POS {line.place_of_service} is outside the associated-service POS list")
+        if line.place_of_service is None:
+            flags.append("Place of service not provided; cannot confirm the CWF edit applies")
+        elif line.place_of_service not in ASSOCIATED_POS:
+            # CWF's edit 710D only applies to these POS (BR 14205.33.1), so this denial does not fit.
+            return DenialClass(line.hcpcs, Queue.MANUAL_REVIEW,
+                               f"CARC 50 / MSN 16.26 on POS {line.place_of_service}, outside the CWF edit set",
+                               "Route to a person: CWF edit 710D applies only to POS 11, 12, 19, 22, 24",
+                               tuple(flags))
         return DenialClass(line.hcpcs, Queue.FOLLOW_PRIMARY,
                            "CARC 50 / MSN 16.26: associated service with a non-affirmed primary",
                            "Resolve the primary WISeR service decision first", tuple(flags))
