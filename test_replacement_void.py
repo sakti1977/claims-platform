@@ -29,16 +29,20 @@ class ReplacementAndVoidTest(unittest.TestCase):
         self.ledger.dispatch(delivery, self.gateway)
         return delivery
 
-    def respond(self, delivery, kind, status=None):
+    PAYER_NUMBER = "PAYER-A1"
+
+    def respond(self, delivery, kind, status=None, payer_claim_number=None):
         event = {"sender": "payer", "id": f"{kind}-{delivery}", "kind": kind,
                  "payer": "demo-payer", "reference": delivery}
         if status:
             event["status"] = status
+        if payer_claim_number:
+            event["payer_claim_number"] = payer_claim_number
         self.ledger.receive(event)
 
-    def adjudicate(self, delivery):
-        self.respond(delivery, "277CA", "accepted")
-        self.respond(delivery, "835")
+    def adjudicate(self, delivery, payer_claim_number=PAYER_NUMBER):
+        self.respond(delivery, "277CA", "accepted", payer_claim_number=payer_claim_number)
+        self.respond(delivery, "835", payer_claim_number=payer_claim_number)
 
     def body(self, delivery_id):
         return self.ledger.db.execute(
@@ -53,7 +57,40 @@ class ReplacementAndVoidTest(unittest.TestCase):
         self.ledger.dispatch(second, self.gateway)
         self.assertEqual("received", self.ledger.explain(second)["state"])
         self.assertIn("***11:B:7", self.body(second))
-        self.assertIn(f"REF*F8*{first}", self.body(second))
+        self.assertIn(f"REF*F8*{self.PAYER_NUMBER}", self.body(second))
+        self.assertNotIn(f"REF*F8*{first}", self.body(second))
+
+    def test_replacement_is_refused_when_the_payer_claim_number_is_unknown(self):
+        first = self.sent_original()
+        self.respond(first, "277CA", "accepted")
+        self.respond(first, "835")  # adjudicated, but no claim number carried
+        _, second = self.ledger.stage(self.ledger.intake(self.claim(2, 15000)))
+        with self.assertRaisesRegex(ValueError, "payer claim number"):
+            self.ledger.dispatch(second, self.gateway)
+        self.assertEqual("staged", self.ledger.explain(second)["state"])
+        self.assertIsNone(self.ledger.explain(second)["payer_claim_number"])
+
+    def test_payer_claim_number_from_the_277ca_is_used_when_the_835_omits_it(self):
+        first = self.sent_original()
+        self.respond(first, "277CA", "accepted", payer_claim_number="PAYER-277")
+        self.respond(first, "835")
+        _, second = self.ledger.stage(self.ledger.intake(self.claim(2, 15000)))
+        self.ledger.dispatch(second, self.gateway)
+        self.assertIn("REF*F8*PAYER-277", self.body(second))
+
+    def test_newest_payer_claim_number_wins(self):
+        first = self.sent_original()
+        self.respond(first, "277CA", "accepted", payer_claim_number="PAYER-OLD")
+        self.respond(first, "835", payer_claim_number="PAYER-NEW")
+        self.assertEqual("PAYER-NEW", self.ledger.explain(first)["payer_claim_number"])
+        _, second = self.ledger.stage(self.ledger.intake(self.claim(2, 15000)))
+        self.ledger.dispatch(second, self.gateway)
+        self.assertIn("REF*F8*PAYER-NEW", self.body(second))
+
+    def test_payer_claim_number_must_be_safe_to_place_in_the_segment(self):
+        original = self.sent_original()
+        with self.assertRaisesRegex(ValueError, "payer_claim_number"):
+            self.respond(original, "835", payer_claim_number="A*B")
 
     def test_correction_before_adjudication_is_refused(self):
         first = self.sent_original()
@@ -117,7 +154,8 @@ class ReplacementAndVoidTest(unittest.TestCase):
         self.ledger.dispatch(void, self.gateway)
         self.assertEqual("received", self.ledger.explain(void)["state"])
         self.assertIn("***11:B:8", self.body(void))
-        self.assertIn(f"REF*F8*{original}", self.body(void))
+        self.assertIn(f"REF*F8*{self.PAYER_NUMBER}", self.body(void))
+        self.assertNotIn(f"REF*F8*{original}", self.body(void))
 
     def test_void_of_a_void_is_refused(self):
         original = self.sent_original()
