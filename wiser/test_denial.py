@@ -32,15 +32,17 @@ class DenialClassifierTests(unittest.TestCase):
         self.assertEqual(r.queue, Queue.ADR_RESPONSE)
         self.assertIn("45 days", r.remedy)
 
-    def test_non_affirmation_is_not_appealable(self):
+    def test_n210_claim_denial_is_appealable(self):
+        # Transmittal 13652 BR 14205.16.1: "Alert: You may appeal this decision"
         r = classify_line(adj(carc="39", rarc="N210"))
-        self.assertEqual(r.queue, Queue.NON_AFFIRMATION)
-        self.assertIn("not appealable", r.remedy)
+        self.assertEqual(r.queue, Queue.APPEAL_REVIEW)
+        self.assertIn("may appeal", r.remedy)
+        self.assertIn("prior authorization decision itself is not appealable", r.remedy)
 
     def test_non_affirmation_furnished_without_abn_flagged(self):
         r = classify_line(adj(carc="39", rarc="N210", furnished=True, abn_on_file=False,
                               ga_modifier=False))
-        self.assertEqual(r.queue, Queue.NON_AFFIRMATION)
+        self.assertEqual(r.queue, Queue.APPEAL_REVIEW)
         self.assertTrue(any("ABN" in f for f in r.flags))
         self.assertTrue(any("GA" in f for f in r.flags))
 
@@ -63,9 +65,9 @@ class DenialClassifierTests(unittest.TestCase):
         self.assertIn("do not assume", r.remedy)
 
     def test_rule_matching_needs_both_codes_for_rarc_rules(self):
-        # CARC 39 alone (no N210) must not be treated as a confirmed non-affirmation.
+        # CARC 39 alone (no N210) must not be treated as a confirmed appeal right.
         r = classify_line(adj(carc="39", rarc=None))
-        self.assertNotEqual(r.queue, Queue.NON_AFFIRMATION)
+        self.assertEqual(r.queue, Queue.MANUAL_REVIEW)
 
 
 if __name__ == "__main__":

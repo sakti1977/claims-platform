@@ -40,10 +40,9 @@ class DenialGateTest(unittest.TestCase):
         routes = self.ledger.explain(self.delivery)["denial_routes"]
         return [r["queue"] for r in routes]
 
-    def test_non_affirmation_routes_to_non_affirmation_and_is_not_appealable(self):
+    def test_n210_claim_denial_routes_to_appeal_review(self):
         self.remit([{"hcpcs": "64568", "group_code": "CO", "carc": "39", "rarc": "N210"}])
-        self.assertEqual(["non_affirmation"], self.queue_of())
-        self.assertIn("not appealable", self.ledger.explain(self.delivery)["denial_routes"][0]["remedy"])
+        self.assertEqual(["appeal_review"], self.queue_of())
 
     def test_utn_mismatch_routes_to_claim_correction(self):
         self.remit([{"hcpcs": "64568", "group_code": "CO", "carc": "284", "rarc": "MA130"}])
