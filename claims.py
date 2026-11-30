@@ -50,7 +50,9 @@ def encode(value):
 
 
 class Ledger:
-    def __init__(self, path):
+    def __init__(self, path, checks=()):
+        # checks: extra scrub rules, each a function claim -> list of finding strings.
+        self.checks = tuple(checks)
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
@@ -105,7 +107,7 @@ class Ledger:
             if row is None:
                 raise ValueError("Claim or active payer bundle missing")
             claim = json.loads(row["body"])
-            findings = evaluate(claim, json.loads(row["rules"]))
+            findings = self._findings(claim, json.loads(row["rules"]))
             run = self.db.execute(
                 "INSERT INTO scrub(claim,version,generation,findings) VALUES (?,?,?,?)",
                 (claim_id, row["version"], row["generation"], encode(findings)),
@@ -177,6 +179,12 @@ class Ledger:
             return self._insert_delivery(
                 target["claim"], target, run, "staged", "void", target["seq"] + 1, target["id"]
             )
+
+    def _findings(self, claim, rules):
+        findings = evaluate(claim, rules)
+        for check in self.checks:
+            findings.extend(check(claim))
+        return findings
 
     def _payer_outcome(self, delivery_id):
         # Derived from linked responses. An 835 means adjudicated; otherwise the
@@ -320,7 +328,7 @@ class Ledger:
         ).fetchone()
         if row is None:
             raise ValueError("Claim or active payer bundle missing")
-        return evaluate(proposed, json.loads(row["rules"]))
+        return self._findings(proposed, json.loads(row["rules"]))
 
     def find_unmatched_responses(self):
         rows = self.db.execute(
