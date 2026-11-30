@@ -153,7 +153,7 @@ def validate_claim_utn(check: ClaimUtnCheck) -> list[str]:
                 f"Date of service {check.date_of_service} is past the "
                 f"{UTN_VALIDITY_DAYS}-day UTN validity window ending {latest}"
             )
-    elif utns and (check.decision_date is None or check.date_of_service is None):
+    elif check.utn_required and utns and (check.decision_date is None or check.date_of_service is None):
         issues.append("Cannot check UTN validity window without decision and service dates")
 
     return issues
