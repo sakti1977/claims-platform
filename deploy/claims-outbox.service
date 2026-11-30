@@ -1,0 +1,14 @@
+# Example unit. Runs one outbox pass. Scheduled by claims-outbox.timer.
+#
+# This uses the simulated gateway, so it cannot send to a real clearinghouse. Replace it
+# when a production gateway adapter exists (docs/REMAINING.md, B2). Paths are placeholders.
+
+[Unit]
+Description=Claims outbox worker (one pass)
+
+[Service]
+Type=oneshot
+User=claims
+WorkingDirectory=/opt/claims-platform
+ExecStart=/usr/bin/python3 /opt/claims-platform/runner.py --db /var/lib/claims/ledger.db --gateway simulated --gateway-db /var/lib/claims/gateway.db
+TimeoutStartSec=5min

@@ -1,6 +1,7 @@
 """Outbox worker: sends staged deliveries and settles unconfirmed ones.
 
-Run one worker per ledger file. Concurrent workers are not supported yet.
+Run passes through runner.py, which holds a lock per ledger file, so overlapping
+schedules cannot run two passes at once.
 
 - A staged delivery is sent with Ledger.dispatch, which re-checks human approval and the
   active rule generation. A send the ledger refuses is recorded and does not use up an
