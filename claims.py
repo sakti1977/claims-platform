@@ -59,7 +59,17 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 """
 
-MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA)]
+REVIEW_SCHEMA = """
+CREATE TABLE IF NOT EXISTS review (
+    sender TEXT NOT NULL, event_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('linked','dismissed')),
+    reviewer TEXT NOT NULL, reason TEXT,
+    delivery INTEGER REFERENCES delivery(id),
+    PRIMARY KEY(sender, event_id)
+);
+"""
+
+MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA)]
 
 
 def _check_legacy_shape(db):
@@ -337,12 +347,25 @@ class Ledger:
         return row is not None and row["digest"] == digest(claim_body)
 
     def _link_responses(self, delivery_id, payer):
-        # Responses that arrived before this delivery was sent are matched now.
+        # Responses that arrived before this delivery was sent are matched now: by reference
+        # when the event carried one, and for 277CA and 835 by patient control number. A
+        # response a person dismissed in the review queue is never matched automatically.
         self.db.execute(
             """UPDATE response SET delivery=?
             WHERE delivery IS NULL AND json_extract(body,'$.reference')=?
             AND json_extract(body,'$.payer')=?""",
             (delivery_id, delivery_id, payer),
+        )
+        self.db.execute(
+            """UPDATE response SET delivery=?
+            WHERE delivery IS NULL AND kind IN ('277CA','835')
+            AND json_extract(body,'$.payer')=?
+            AND json_extract(body,'$.patient_control')=(
+                SELECT json_extract(claim.body,'$.patient_control') FROM delivery
+                JOIN claim ON claim.id=delivery.claim WHERE delivery.id=?)
+            AND NOT EXISTS (SELECT 1 FROM review WHERE review.sender=response.sender
+                AND review.event_id=response.event_id AND review.status='dismissed')""",
+            (delivery_id, payer, delivery_id),
         )
 
     def receive(self, event):
@@ -409,6 +432,94 @@ class Ledger:
             "SELECT sender, event_id, kind FROM response WHERE delivery IS NULL ORDER BY rowid"
         ).fetchall()
         return [dict(row) for row in rows]
+
+    def review_queue(self):
+        """Unmatched responses still waiting for a person, with the sent or staged
+        deliveries that share their payer and patient control number as candidates."""
+        rows = self.db.execute(
+            """SELECT sender, event_id, kind,
+            json_extract(body,'$.payer') AS payer,
+            json_extract(body,'$.patient_control') AS patient_control
+            FROM response WHERE delivery IS NULL
+            AND NOT EXISTS (SELECT 1 FROM review WHERE review.sender=response.sender
+                AND review.event_id=response.event_id)
+            ORDER BY rowid"""
+        ).fetchall()
+        queue = []
+        for row in rows:
+            item = dict(row)
+            item["candidates"] = [dict(c) for c in self.db.execute(
+                """SELECT delivery.id, delivery.state FROM delivery
+                JOIN claim ON claim.id=delivery.claim
+                WHERE delivery.payer=? AND json_extract(claim.body,'$.patient_control')=?
+                ORDER BY delivery.id""",
+                (item["payer"], item["patient_control"]),
+            ).fetchall()]
+            queue.append(item)
+        return queue
+
+    def link_response(self, sender, event_id, *, delivery_id, reviewer, reason=None):
+        """A person attaches an unmatched response to a sent delivery (unknown or received).
+
+        The payer must match. A patient control number that differs is common when a payer
+        echoes the wrong number, so it is allowed only with a stated reason, which is kept in
+        the review record."""
+        if not reviewer:
+            raise ValueError("A reviewer is required")
+        with self.transaction():
+            resp = self.db.execute(
+                "SELECT body, delivery FROM response WHERE sender=? AND event_id=?",
+                (sender, event_id),
+            ).fetchone()
+            if resp is None:
+                raise ValueError("Unknown response")
+            if resp["delivery"] is not None:
+                raise ValueError("Response is already linked")
+            body = json.loads(resp["body"])
+            target = self.db.execute(
+                """SELECT delivery.payer, delivery.state,
+                json_extract(claim.body,'$.patient_control') AS patient_control
+                FROM delivery JOIN claim ON claim.id=delivery.claim WHERE delivery.id=?""",
+                (delivery_id,),
+            ).fetchone()
+            if target is None:
+                raise ValueError("Unknown delivery")
+            if target["payer"] != body.get("payer"):
+                raise ValueError("Delivery is for a different payer")
+            if target["state"] not in ("unknown", "received"):
+                raise ValueError("Delivery has not been sent")
+            if target["patient_control"] != body.get("patient_control") and not reason:
+                raise ValueError("Patient control number differs from the response; give a reason to link anyway")
+            self.db.execute(
+                "UPDATE response SET delivery=? WHERE sender=? AND event_id=?",
+                (delivery_id, sender, event_id),
+            )
+            self.db.execute(
+                """INSERT INTO review VALUES (?,?,'linked',?,?,?)
+                ON CONFLICT(sender,event_id) DO UPDATE SET status='linked',
+                reviewer=excluded.reviewer, reason=excluded.reason, delivery=excluded.delivery""",
+                (sender, event_id, reviewer, reason, delivery_id),
+            )
+
+    def dismiss_response(self, sender, event_id, *, reviewer, reason):
+        """A person closes an unmatched response with a stated reason. It stays unlinked, and
+        automatic matching skips it from then on."""
+        if not reviewer or not reason:
+            raise ValueError("A reviewer and a reason are required to dismiss a response")
+        with self.transaction():
+            resp = self.db.execute(
+                "SELECT delivery FROM response WHERE sender=? AND event_id=?", (sender, event_id)
+            ).fetchone()
+            if resp is None:
+                raise ValueError("Unknown response")
+            if resp["delivery"] is not None:
+                raise ValueError("Response is already linked")
+            self.db.execute(
+                """INSERT INTO review VALUES (?,?,'dismissed',?,?,NULL)
+                ON CONFLICT(sender,event_id) DO UPDATE SET status='dismissed',
+                reviewer=excluded.reviewer, reason=excluded.reason, delivery=NULL""",
+                (sender, event_id, reviewer, reason),
+            )
 
     def explain(self, delivery_id):
         row = self.db.execute(

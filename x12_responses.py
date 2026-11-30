@@ -126,6 +126,7 @@ def receive_responses(ledger, text, *, sender, payer):
             event = {
                 "sender": sender, "id": f"{parsed['control']}-{index}", "kind": "277CA",
                 "payer": payer, "reference": delivery, "status": claim["status"],
+                "patient_control": claim["patient_control"],
             }
             if claim["payer_claim_number"]:
                 event["payer_claim_number"] = claim["payer_claim_number"]
@@ -137,6 +138,7 @@ def receive_responses(ledger, text, *, sender, payer):
                 event = {
                     "sender": sender, "id": f"{parsed['control']}-{index}-{number}", "kind": "835",
                     "payer": payer, "reference": delivery, "lines": claim["lines"],
+                    "patient_control": claim["patient_control"],
                 }
                 if claim["payer_claim_number"]:
                     event["payer_claim_number"] = claim["payer_claim_number"]
