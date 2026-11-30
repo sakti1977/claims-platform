@@ -6,7 +6,7 @@ A Python reference implementation for durable hospital claims intake, payer-rule
 
 The platform is designed around common healthcare claims failure modes: repeated submissions, conflicting claim revisions, payer rules that change during processing, and clearinghouse timeouts after a file has already been accepted.
 
-The repository provides a runnable SQLite reference implementation plus an optional FastAPI, PostgreSQL, and worker lab. Synthetic data is used throughout.
+The repository provides a runnable SQLite reference implementation. Synthetic data is used throughout.
 
 ## What it demonstrates
 
@@ -56,14 +56,13 @@ The scenario tests cover:
 ### Requirements
 
 - Python 3.10 or newer
-- Docker and Docker Compose only for the PostgreSQL learning lab
 - No third-party runtime dependencies for the SQLite implementation
 
 ### Run the test suite
 
 ```sh
 pip install pytest
-python -m pytest -q          # root suite: ledger, agent guide, learning-lab test
+python -m pytest -q          # root suite: ledger, agent guide, scenario tests
 python -m pytest -q wiser    # WISeR claim checks, denial queues, remedies
 ```
 
@@ -95,23 +94,6 @@ if not findings:
     ledger.dispatch(delivery_id, clearinghouse)
 ```
 
-## Hands-on learning lab
-
-The [PostgreSQL submission lab](learning/README.md) demonstrates the same workflow through FastAPI, PostgreSQL, and a separate worker process.
-
-```sh
-python -m pip install -r learning/requirements.txt
-docker compose -f learning/compose.yaml up -d --wait
-python -m uvicorn learning.api:app
-```
-
-Open [Swagger UI](http://127.0.0.1:8000/docs), submit a synthetic claim, and run the worker. The lab shows how a receipt can exist at the clearinghouse while the ledger still records the delivery as unknown.
-
-```sh
-python -m learning.worker --lose-receipt
-python -m learning.worker
-```
-
 ## Interactive workflow
 
 Open [the claims workflow replay](docs/claims-workflow.html) directly in a browser to explore:
@@ -128,7 +110,6 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `agent_context.py` — allowlisted, PHI-free view of a claim for agent prompts
 - `wiser/` — WISeR UTN, scope, denial, and remedy checks on synthetic claims; `wiser/ledger_gate.py` runs the WISeR verdict inside the ledger's scrub, so a WISeR problem holds the claim; `wiser/denial_gate.py` routes 835 remittance lines to work queues and validates them on arrival
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
-- `learning/` — FastAPI, PostgreSQL, worker, and Docker Compose lab; it reuses the 837 formatter from `claims.py` but keeps its own state machine
 - `docs/design.md` — implementation details and production design targets
 - `docs/claims-workflow.html` — interactive workflow replay
 
@@ -169,4 +150,3 @@ Use the implementation to study transaction boundaries and failure handling. Rep
 
 - [Design and production targets](docs/design.md)
 - [Claims workflow replay](docs/claims-workflow.html)
-- [PostgreSQL submission lab](learning/README.md)
