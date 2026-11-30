@@ -22,10 +22,11 @@ class DenialClassifierTests(unittest.TestCase):
         self.assertEqual(r.queue, Queue.FOLLOW_PRIMARY)
         self.assertEqual(r.flags, ())
 
-    def test_associated_service_outside_pos_is_flagged(self):
+    def test_associated_service_outside_pos_goes_to_manual_review(self):
+        # BR 14205.33.1: CWF edits associated services only in POS 11, 12, 19, 22, 24
         r = classify_line(adj(carc="50", msn="16.26", place_of_service="21"))
-        self.assertEqual(r.queue, Queue.FOLLOW_PRIMARY)
-        self.assertTrue(any("POS 21" in f for f in r.flags))
+        self.assertEqual(r.queue, Queue.MANUAL_REVIEW)
+        self.assertIn("outside the CWF edit set", r.reason)
 
     def test_adr_non_response(self):
         r = classify_line(adj(carc="16", rarc="M62"))
@@ -68,6 +69,12 @@ class DenialClassifierTests(unittest.TestCase):
         # CARC 39 alone (no N210) must not be treated as a confirmed appeal right.
         r = classify_line(adj(carc="39", rarc=None))
         self.assertEqual(r.queue, Queue.MANUAL_REVIEW)
+
+
+    def test_carc50_without_pos_is_flagged_not_routed_as_confirmed(self):
+        r = classify_line(adj(carc="50", msn="16.26", place_of_service=None))
+        self.assertEqual(r.queue, Queue.FOLLOW_PRIMARY)
+        self.assertTrue(any("Place of service not provided" in f for f in r.flags))
 
 
 if __name__ == "__main__":

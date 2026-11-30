@@ -57,11 +57,11 @@ Note: the earlier PR #6 description said that 22554 and 64582 "depend on LCD". T
 | CARC 39 + N210 | **Changed** (PR #7): claim denial routes to APPEAL_REVIEW | BR 14205.16.1: N210 "Alert: You may appeal this decision," with CARC 39, CO, MSN 16.72. Guide Section 10: a non-affirmed PA is not an appealable initial determination. Once the claim is submitted and denied, that denial is, and carries appeal rights. | Verified |
 | CARC 16 + M62 | ADR_RESPONSE, respond within 45 days | BR 14205.18; MSN 16.74 | Verified |
 | CARC 284 + MA130 | CLAIM_CORRECTION | BR 14205.21 and 14205.25: "no appeal rights are afforded… submit a new claim" | Verified |
-| CARC 50 + MSN 16.26 | FOLLOW_PRIMARY | BR 14205.34 and 14205.35.1 | Verified for the code pair. **Open:** the POS list (11, 12, 19, 22, 24) is from earlier research, not the transmittal. |
+| CARC 50 + MSN 16.26 | **Changed** (this PR): FOLLOW_PRIMARY when POS is 11, 12, 19, 22 or 24; MANUAL_REVIEW for any other POS; a flag when POS is missing | BR 14205.34 and 14205.35.1: CWF edit 710D / IUR 710D denies the associated service when the primary UTN is non-affirmed or no PAR was submitted. BR 14205.33.1: CWF edits associated services only in POS "11, 12, 19, 22, and 24." | Verified. The POS set comes from BR 14205.33.1. The guide does not list it, and its associated-code appendix is Appendix C, not B. |
 
 ## Open items
 
 1. **UTN character format.** Sources conflict (digits vs alphanumeric; the JF rule about the leading zero and third character). Decide whether to enforce the JF pattern, which would apply only to JF jurisdictions.
-2. **CARC 50 POS list.** Confirm against the transmittal or MAC guidance.
+2. **Associated-code appendix letter.** The Version 7.0 guide puts the associated codes in Appendix C (Tables C1 to C13), not Appendix B. Our code does not depend on this, but any doc or test referring to "Appendix B" for associated codes is wrong.
 3. **Epidural LCD dependency.** Routed to review. Encoding the LCD indications needs the LCD articles L39015, L39240 and L36920.
 4. **N142 remittance rule.** Payer guides and the X12 remittance code disagree on resubmitting denied claims (PR #3).
