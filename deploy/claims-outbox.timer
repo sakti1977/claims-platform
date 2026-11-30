@@ -1,0 +1,13 @@
+# Example timer. Fires the worker one minute after boot and then once a minute.
+# A pass that overlaps a running one is skipped by the lock in runner.py.
+
+[Unit]
+Description=Run the claims outbox worker every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
