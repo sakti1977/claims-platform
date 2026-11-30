@@ -22,11 +22,15 @@ CREATE TABLE IF NOT EXISTS scrub (
     version TEXT NOT NULL, generation INTEGER NOT NULL, findings TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS delivery (
-    id INTEGER PRIMARY KEY, claim INTEGER NOT NULL UNIQUE REFERENCES claim(id),
+    id INTEGER PRIMARY KEY, claim INTEGER NOT NULL REFERENCES claim(id),
     hospital TEXT NOT NULL, source TEXT NOT NULL, payer TEXT NOT NULL,
     scrub INTEGER NOT NULL REFERENCES scrub(id), body TEXT,
     state TEXT NOT NULL,
-    UNIQUE(hospital, source, payer)
+    kind TEXT NOT NULL DEFAULT 'original'
+        CHECK (kind IN ('original', 'replacement', 'void')),
+    seq INTEGER NOT NULL DEFAULT 1,
+    supersedes INTEGER REFERENCES delivery(id),
+    UNIQUE(hospital, source, payer, seq)
 );
 CREATE TABLE IF NOT EXISTS response (
     sender TEXT NOT NULL, event_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -106,30 +110,70 @@ class Ledger:
                 "INSERT INTO scrub(claim,version,generation,findings) VALUES (?,?,?,?)",
                 (claim_id, row["version"], row["generation"], encode(findings)),
             ).lastrowid
-            previous = self.db.execute(
-                "SELECT * FROM delivery WHERE hospital=? AND source=? AND payer=?",
-                (row["hospital"], row["source"], row["payer"]),
-            ).fetchone()
-            if previous and previous["state"] not in ("staged", "held"):
-                return findings, previous["id"]
-            if previous:
-                staged_revision = self.db.execute(
-                    "SELECT revision FROM claim WHERE id=?", (previous["claim"],)
-                ).fetchone()[0]
-                if row["revision"] < staged_revision:
-                    raise ValueError("Cannot stage an older revision")
             state = "held" if findings else "staged"
-            self.db.execute(
-                """INSERT INTO delivery(claim,hospital,source,payer,scrub,state)
-                VALUES (?,?,?,?,?,?)
-                ON CONFLICT(hospital,source,payer) DO UPDATE
-                SET claim=excluded.claim,scrub=excluded.scrub,state=excluded.state""",
-                (claim_id, row["hospital"], row["source"], row["payer"], run, state),
+            head = self._chain_head(row["hospital"], row["source"], row["payer"])
+            if head is None:
+                return findings, self._insert_delivery(claim_id, row, run, state, "original", 1, None)
+            if head["state"] == "unknown":
+                raise ValueError("Reconcile the unresolved delivery before changing this claim")
+            if head["state"] in ("staged", "held"):
+                if head["kind"] == "void":
+                    raise ValueError("A void is pending for this claim; dispatch it first")
+                if row["revision"] < head["revision"]:
+                    raise ValueError("Cannot stage an older revision")
+                self.db.execute(
+                    "UPDATE delivery SET claim=?, scrub=?, state=? WHERE id=?",
+                    (claim_id, run, state, head["id"]),
+                )
+                return findings, head["id"]
+            # The head was received: the payer already has this claim.
+            if row["body"] == head["claim_body"]:
+                return findings, head["id"]
+            if row["revision"] <= head["revision"]:
+                raise ValueError("Revision must be newer than the one already sent")
+            kind = "original" if head["kind"] == "void" else "replacement"
+            return findings, self._insert_delivery(
+                claim_id, row, run, state, kind, head["seq"] + 1, head["id"]
             )
-            delivery_id = self.db.execute(
-                "SELECT id FROM delivery WHERE claim=?", (claim_id,)
-            ).fetchone()[0]
-            return findings, delivery_id
+
+    def void(self, delivery_id):
+        # Cancels a received original or replacement with frequency code 8. The void
+        # always needs a human approval before dispatch; it is not an edit evaluation.
+        with self.transaction():
+            target = self.db.execute(
+                """SELECT delivery.*, route.version, route.generation
+                FROM delivery JOIN route ON route.payer=delivery.payer WHERE delivery.id=?""",
+                (delivery_id,),
+            ).fetchone()
+            if target is None:
+                raise ValueError("Unknown delivery")
+            head = self._chain_head(target["hospital"], target["source"], target["payer"])
+            if head["id"] != target["id"] or target["state"] != "received":
+                raise ValueError("Only the latest received delivery can be voided")
+            run = self.db.execute(
+                "INSERT INTO scrub(claim,version,generation,findings) VALUES (?,?,?,?)",
+                (target["claim"], target["version"], target["generation"], encode([])),
+            ).lastrowid
+            return self._insert_delivery(
+                target["claim"], target, run, "staged", "void", target["seq"] + 1, target["id"]
+            )
+
+    def _chain_head(self, hospital, source, payer):
+        return self.db.execute(
+            """SELECT delivery.*, claim.revision, claim.body AS claim_body
+            FROM delivery JOIN claim ON claim.id=delivery.claim
+            WHERE delivery.hospital=? AND delivery.source=? AND delivery.payer=?
+            ORDER BY delivery.seq DESC LIMIT 1""",
+            (hospital, source, payer),
+        ).fetchone()
+
+    def _insert_delivery(self, claim_id, row, run, state, kind, seq, supersedes):
+        return self.db.execute(
+            """INSERT INTO delivery(claim,hospital,source,payer,scrub,state,kind,seq,supersedes)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+            (claim_id, row["hospital"], row["source"], row["payer"], run, state,
+             kind, seq, supersedes),
+        ).lastrowid
 
     def dispatch(self, delivery_id, gateway, *, lose_receipt=False):
         with self.transaction():
@@ -144,9 +188,13 @@ class Ledger:
             if row is None or row["state"] != "staged" or row["checked"] != row["active"]:
                 raise ValueError("Delivery must be staged under the active rule bundle")
             claim = json.loads(row["claim_body"])
-            if requires_human_gate(claim) and not self._approved(delivery_id, row["claim_body"]):
+            needs_approval = requires_human_gate(claim) or row["kind"] == "void"
+            if needs_approval and not self._approved(delivery_id, row["claim_body"]):
                 raise ValueError("Human approval required before dispatch")
-            body = format_demo_837(delivery_id, claim)
+            # Only replacements and voids name a payer claim number; a resubmission
+            # after a void is a new claim.
+            replaces = row["supersedes"] if row["kind"] != "original" else None
+            body = format_demo_837(delivery_id, claim, kind=row["kind"], replaces=replaces)
             self.db.execute(
                 "UPDATE delivery SET body=?, state='unknown' WHERE id=?",
                 (body, delivery_id),
@@ -244,8 +292,8 @@ class Ledger:
 
     def explain(self, delivery_id):
         row = self.db.execute(
-            """SELECT delivery.state, claim.body AS claim_body,
-            scrub.version, scrub.findings
+            """SELECT delivery.state, delivery.kind, delivery.seq, delivery.supersedes,
+            claim.body AS claim_body, scrub.version, scrub.findings
             FROM delivery JOIN claim ON claim.id=delivery.claim
             JOIN scrub ON scrub.id=delivery.scrub WHERE delivery.id=?""",
             (delivery_id,),
@@ -258,6 +306,9 @@ class Ledger:
         ).fetchall()
         return {
             "state": row["state"],
+            "kind": row["kind"],
+            "sequence": row["seq"],
+            "supersedes": row["supersedes"],
             "rule_version": row["version"],
             "findings": json.loads(row["findings"]),
             "human_approved": self._approved(delivery_id, row["claim_body"]),
@@ -293,14 +344,22 @@ def evaluate(claim, rules):
     return findings
 
 
-def format_demo_837(delivery_id, claim):
+CLAIM_FREQUENCY = {"original": "1", "replacement": "7", "void": "8"}
+
+
+def format_demo_837(delivery_id, claim, kind="original", replaces=None):
     # Synthetic subset only. The simulator accepts this exact representation.
+    # CLM05-3 carries the claim frequency code; REF*F8 names the payer claim
+    # number being replaced or voided.
     guide = {"I": "005010X223A2", "P": "005010X222A1"}[claim["type"]]
+    total = sum(line["cents"] for line in claim["lines"]) / 100
     segments = [
         f"ST*837*{delivery_id:04d}*{guide}",
         f"BHT*0019*00*{delivery_id}*{claim['service_date'].replace('-', '')}*0000*CH",
-        f"CLM*{delivery_id}*{sum(line['cents'] for line in claim['lines']) / 100:.2f}",
+        f"CLM*{delivery_id}*{total:.2f}***11:B:{CLAIM_FREQUENCY[kind]}",
     ]
+    if replaces is not None:
+        segments.append(f"REF*F8*{replaces}")
     return "~".join([*segments, f"SE*{len(segments) + 1}*{delivery_id:04d}"]) + "~"
 
 
