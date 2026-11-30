@@ -2,7 +2,7 @@
 
 Status as of 30 November 2026. This list is the single place that says what is still open, why it matters, and where in the repo it lives. Items marked **Decision** need a person to choose; **Build** needs code; **Measure** needs client data.
 
-Verified on Python 3.11 and 3.13: 167 root tests and 103 WISeR tests pass; `python -m unittest` runs 64 tests. CI covers 3.10 to 3.13 (not yet run on GitHub for this change).
+Verified on Python 3.11 and 3.13: 197 root tests and 103 WISeR tests pass; `python -m unittest` runs 94 tests. CI covers 3.10 to 3.13 (not yet run on GitHub for this change).
 
 ## A. Regulatory and payer decisions
 
@@ -19,7 +19,8 @@ Verified on Python 3.11 and 3.13: 167 root tests and 103 WISeR tests pass; `pyth
 
 | # | Item | Why it matters | Where | Type |
 |---|---|---|---|---|
-| B1 | Real X12 5010 translators. **Partly done:** ISA/GS/ST/SE/GE/IEA envelopes with count and control checks, and 999 build and parse (`x12.py`). **Still open:** the 837P and 837I content (required NPI, subscriber and diagnosis loops, which the synthetic body lacks), and 277CA and 835 parsing. | Nothing can be sent to or read from a real payer yet. | `x12.py`; `claims.py` (`format_demo_837`, `SimulatedClearinghouse`); `docs/design.md` "Production integration scope" | Build |
+| B1 | Real X12 5010 translators. **Done:** ISA/GS/ST/SE/GE/IEA envelopes with count and control checks, and 999 build and parse (`x12.py`); 837P professional claim builder for one subscriber, with NPI check digit, ICD-10 and line validation, and frequency and REF*F8 handling (`x12_837p.py`). **Still open:** 837I institutional claims; 277CA and 835 parsing; wiring the 837P builder into `Ledger.dispatch` (the intake schema needs the new billing, subscriber and diagnosis fields); validation against the licensed 5010 guide and a payer companion guide. | Nothing can be sent to or read from a real payer yet. | `x12.py`, `x12_837p.py`; `claims.py` (`format_demo_837` still produces the synthetic body used by dispatch); `docs/design.md` "Production integration scope" | Build |
+| B12 | **Done.** Replacements and voids used our delivery ID in `REF*F8`. `Ledger.receive` now accepts `payer_claim_number` on a 277CA or 835, `dispatch` writes the newest one for the superseded claim, and a correction waits (stays staged) until that number is known. Covered by 5 tests that fail on the old behavior. | Payers can match corrections to the original claim. | `claims.py` (`receive`, `dispatch`, `_payer_claim_number`); `test_replacement_void.py` | Done |
 | B2 | Clearinghouse or gateway adapter with real status contracts and deduplication. | Lost-receipt recovery is only tested against the simulator. | `claims.py` (`SimulatedClearinghouse`) | Build |
 | B3 | EHR intake adapters. Intake today takes a dictionary. | Each hospital EHR needs its own mapping. | `claims.py` (`Ledger.intake`); `docs/design.md` | Build |
 | B4 | Authorization and audit trail. | Required before any real user touches the system. | Not in the repo | Build |

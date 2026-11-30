@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 
@@ -243,6 +244,16 @@ class Ledger:
             return "rejected"
         return "none"
 
+    def _payer_claim_number(self, delivery_id):
+        # The newest linked response that names the payer's claim control number.
+        row = self.db.execute(
+            """SELECT json_extract(body,'$.payer_claim_number') AS number FROM response
+            WHERE delivery=? AND json_extract(body,'$.payer_claim_number') IS NOT NULL
+            ORDER BY rowid DESC LIMIT 1""",
+            (delivery_id,),
+        ).fetchone()
+        return row["number"] if row else None
+
     def _chain_head(self, hospital, source, payer):
         return self.db.execute(
             """SELECT delivery.*, claim.revision, claim.body AS claim_body
@@ -278,7 +289,15 @@ class Ledger:
                 raise ValueError("Human approval required before dispatch")
             # Only replacements and voids name a payer claim number; a resubmission
             # after a void is a new claim.
-            replaces = row["supersedes"] if row["kind"] != "original" else None
+            # REF*F8 carries the payer's claim control number, never our delivery ID.
+            replaces = None
+            if row["kind"] != "original":
+                replaces = self._payer_claim_number(row["supersedes"])
+                if replaces is None:
+                    raise ValueError(
+                        "The payer claim number for the claim being replaced is unknown; "
+                        "wait for the 277CA or 835 that carries it"
+                    )
             body = format_demo_837(delivery_id, claim, kind=row["kind"], replaces=replaces)
             self.db.execute(
                 "UPDATE delivery SET body=?, state='unknown' WHERE id=?",
@@ -323,6 +342,9 @@ class Ledger:
             raise ValueError("Unsupported response kind")
         if kind == "277CA" and event.get("status") not in {"accepted", "rejected"}:
             raise ValueError("277CA must carry status accepted or rejected")
+        claim_number = event.get("payer_claim_number")
+        if claim_number is not None and not PAYER_CLAIM_NUMBER.match(str(claim_number)):
+            raise ValueError("payer_claim_number must be 1 to 50 letters, digits or hyphens")
         if kind == "835" and self.denial_router and event.get("lines"):
             self.denial_router(event["lines"])
         key = (event["sender"], event["id"])
@@ -403,12 +425,14 @@ class Ledger:
             "human_approved": self._approved(delivery_id, row["claim_body"]),
             "payer_outcome": self._payer_outcome(delivery_id),
             "denial_routes": self._denial_routes(delivery_id),
+            "payer_claim_number": self._payer_claim_number(delivery_id),
             "responses": [dict(r) for r in responses],
             "permission": "read-only evidence for exception triage",
         }
 
 
 HUMAN_GATE_CENTS = 50_000  # claims at or above $500 need a human approver
+PAYER_CLAIM_NUMBER = re.compile(r"^[A-Za-z0-9-]{1,50}$")  # safe to place in REF*F8
 WRITE_OFF_TYPES = frozenset({"write_off"})
 
 

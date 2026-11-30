@@ -114,6 +114,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `migrations.py` — schema versions in `PRAGMA user_version`; steps run in order, and a file it cannot upgrade is refused with a message
 - `worker.py` — outbox worker: sends staged deliveries, settles unknown ones without resending, retries with backoff, and escalates to a person
 - `x12.py` — ISA/GS/ST envelopes with count and control-number checks, and 999 build and parse linked to the ledger
+- `x12_837p.py` — 837P professional claim builder for one subscriber: NPI check digit, ICD-10 and line validation, original, replacement and void frequencies, and REF*F8 for the payer claim number. It is not yet used by `Ledger.dispatch`.
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
 - `test_migrations.py`, `test_worker.py`, `test_x12.py` — tests for the three modules above
 - `docs/design.md` — implementation details and production design targets
@@ -122,7 +123,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 ## Design notes
 
 - Claim revisions are keyed by hospital, source ID, and revision; conflicting payloads are rejected.
-- Corrections follow the payer outcome. A claim rejected at 277CA is resubmitted as a new original. After the 835, a correction is a replacement (frequency 7). `void()` (frequency 8) needs an 835 and a human approval. Replacements and voids name the payer claim they supersede in REF*F8. Files created before schema versioning are refused with a message if they lack the delivery sequencing columns; recreate those. Versioned files upgrade in place when the ledger opens.
+- Corrections follow the payer outcome. A claim rejected at 277CA is resubmitted as a new original. After the 835, a correction is a replacement (frequency 7). `void()` (frequency 8) needs an 835 and a human approval. Replacements and voids name the payer's claim control number in REF*F8. The number comes from the newest 277CA or 835 for the superseded claim (`payer_claim_number`). A correction waits until that number is known. Files created before schema versioning are refused with a message if they lack the delivery sequencing columns; recreate those. Versioned files upgrade in place when the ledger opens.
 - Payer rule bundles are stored as immutable versions and activated through payer routing records.
 - Each scrub captures the rule version and route generation.
 - Dispatch is fenced against stale rule generations before sending.
