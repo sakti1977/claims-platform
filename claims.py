@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS response (
     PRIMARY KEY(sender, event_id)
 );
 CREATE TABLE IF NOT EXISTS approval (
-    delivery INTEGER PRIMARY KEY REFERENCES delivery(id), approver TEXT NOT NULL
+    delivery INTEGER PRIMARY KEY REFERENCES delivery(id),
+    approver TEXT NOT NULL,
+    digest TEXT NOT NULL  -- hash of the claim body the approver actually reviewed
 );
 """
 
@@ -142,15 +144,14 @@ class Ledger:
             if row is None or row["state"] != "staged" or row["checked"] != row["active"]:
                 raise ValueError("Delivery must be staged under the active rule bundle")
             claim = json.loads(row["claim_body"])
-            if requires_human_gate(claim) and not self.db.execute(
-                "SELECT 1 FROM approval WHERE delivery=?", (delivery_id,)
-            ).fetchone():
+            if requires_human_gate(claim) and not self._approved(delivery_id, row["claim_body"]):
                 raise ValueError("Human approval required before dispatch")
             body = format_demo_837(delivery_id, claim)
             self.db.execute(
                 "UPDATE delivery SET body=?, state='unknown' WHERE id=?",
                 (body, delivery_id),
             )
+            self._link_responses(delivery_id, row["payer"])
         gateway.send(delivery_id, body, lose_receipt=lose_receipt)
         self.reconcile(delivery_id, gateway)
 
@@ -158,14 +159,30 @@ class Ledger:
         receipt = gateway.status(delivery_id)
         with self.transaction():
             row = self.db.execute(
-                "SELECT body,state FROM delivery WHERE id=?", (delivery_id,)
+                "SELECT body,state,payer FROM delivery WHERE id=?", (delivery_id,)
             ).fetchone()
             if row and row["state"] == "unknown" and receipt and receipt == digest(row["body"]):
                 self.db.execute(
                     "UPDATE delivery SET state='received' WHERE id=?", (delivery_id,)
                 )
+                self._link_responses(delivery_id, row["payer"])
                 return True
             return bool(row and row["state"] == "received")
+
+    def _approved(self, delivery_id, claim_body):
+        row = self.db.execute(
+            "SELECT digest FROM approval WHERE delivery=?", (delivery_id,)
+        ).fetchone()
+        return row is not None and row["digest"] == digest(claim_body)
+
+    def _link_responses(self, delivery_id, payer):
+        # Responses that arrived before this delivery was sent are matched now.
+        self.db.execute(
+            """UPDATE response SET delivery=?
+            WHERE delivery IS NULL AND json_extract(body,'$.reference')=?
+            AND json_extract(body,'$.payer')=?""",
+            (delivery_id, delivery_id, payer),
+        )
 
     def receive(self, event):
         kind = event["kind"]
@@ -192,10 +209,20 @@ class Ledger:
             return match
 
     def approve(self, delivery_id, approver):
+        # Approval binds to the exact claim body reviewed. A later revision re-staged
+        # on the same delivery does not inherit it.
         with self.transaction():
+            row = self.db.execute(
+                """SELECT claim.body FROM delivery JOIN claim ON claim.id=delivery.claim
+                WHERE delivery.id=?""", (delivery_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown delivery")
             self.db.execute(
-                "INSERT INTO approval VALUES (?, ?) ON CONFLICT(delivery) DO NOTHING",
-                (delivery_id, approver),
+                """INSERT INTO approval VALUES (?, ?, ?)
+                ON CONFLICT(delivery) DO UPDATE
+                SET approver=excluded.approver, digest=excluded.digest""",
+                (delivery_id, approver, digest(row["body"])),
             )
 
     def dry_run_scrub(self, claim_id, proposed):
@@ -217,11 +244,14 @@ class Ledger:
 
     def explain(self, delivery_id):
         row = self.db.execute(
-            """SELECT delivery.state, scrub.version, scrub.findings,
-            EXISTS(SELECT 1 FROM approval WHERE approval.delivery=delivery.id) AS approved
-            FROM delivery JOIN scrub ON scrub.id=delivery.scrub WHERE delivery.id=?""",
+            """SELECT delivery.state, claim.body AS claim_body,
+            scrub.version, scrub.findings
+            FROM delivery JOIN claim ON claim.id=delivery.claim
+            JOIN scrub ON scrub.id=delivery.scrub WHERE delivery.id=?""",
             (delivery_id,),
         ).fetchone()
+        if row is None:
+            raise ValueError("Unknown delivery")
         responses = self.db.execute(
             "SELECT sender, event_id, kind FROM response WHERE delivery=? ORDER BY rowid",
             (delivery_id,),
@@ -230,7 +260,7 @@ class Ledger:
             "state": row["state"],
             "rule_version": row["version"],
             "findings": json.loads(row["findings"]),
-            "human_approved": bool(row["approved"]),
+            "human_approved": self._approved(delivery_id, row["claim_body"]),
             "responses": [dict(r) for r in responses],
             "permission": "read-only evidence for exception triage",
         }

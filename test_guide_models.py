@@ -52,6 +52,29 @@ class LedgerGuideTest(unittest.TestCase):
         self.assertTrue(audit["human_approved"])
         self.assertEqual([{"sender": "gw", "event_id": "r1", "kind": "999"}], audit["responses"])
 
+    def test_approval_does_not_carry_over_to_a_revised_claim(self):
+        big = dict(self.claim, lines=[{"code": "DEMO1", "units": 1, "cents": 60_000}])
+        _, delivery = self.ledger.stage(self.ledger.intake(big))
+        self.ledger.approve(delivery, "reviewer-7")
+        revised = dict(big, revision=2, lines=[{"code": "DEMO1", "units": 1, "cents": 90_000}])
+        _, same_delivery = self.ledger.stage(self.ledger.intake(revised))
+        self.assertEqual(delivery, same_delivery)
+        self.assertFalse(self.ledger.explain(delivery)["human_approved"])
+        with self.assertRaises(ValueError):
+            self.ledger.dispatch(delivery, self.gateway)
+
+    def test_response_received_before_send_is_linked_on_dispatch(self):
+        _, delivery = self.ledger.stage(self.ledger.intake(self.claim))
+        self.assertIsNone(self.ledger.receive({"sender": "gw", "id": "e1", "kind": "999",
+                                               "payer": "demo-payer", "reference": delivery}))
+        self.ledger.dispatch(delivery, self.gateway)
+        self.assertEqual([], self.ledger.find_unmatched_responses())
+        self.assertEqual(["e1"], [r["event_id"] for r in self.ledger.explain(delivery)["responses"]])
+
+    def test_explain_rejects_unknown_delivery(self):
+        with self.assertRaises(ValueError):
+            self.ledger.explain(9999)
+
     def test_human_gate_covers_write_offs_and_large_totals(self):
         self.assertFalse(requires_human_gate(self.claim))
         self.assertTrue(requires_human_gate(dict(self.claim, adjustment="write_off")))

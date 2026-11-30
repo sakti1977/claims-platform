@@ -5,7 +5,7 @@ A Python 3.10+ reference implementation for hospital claims intake, payer-edit e
 ## Run the scenarios
 
 ```sh
-python -m unittest -v
+python -m pytest -q
 ```
 
 The scenarios cover duplicate intake, a lost receipt after gateway delivery, out-of-order and repeated acknowledgment events, unmatched remittance, effective-dated edits, and rollback with staged claims.
