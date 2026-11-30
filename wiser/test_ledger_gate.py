@@ -48,14 +48,23 @@ class WiserLedgerGateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ledger.dispatch(delivery, self.gateway)
 
-    def test_claim_outside_participant_states_is_not_checked(self):
-        findings, _ = self.ledger.stage(self.ledger.intake(wiser_claim(state="CA", utns=[], source="w3")))
+    def test_out_of_state_claim_without_utn_is_staged(self):
+        findings, delivery = self.ledger.stage(
+            self.ledger.intake(wiser_claim(state="CA", utns=[], source="w3"))
+        )
         self.assertEqual([], findings)
+        self.ledger.dispatch(delivery, self.gateway)
 
-    def test_claim_without_state_is_not_checked(self):
+    def test_out_of_state_claim_carrying_a_utn_is_blocked(self):
+        findings, _ = self.ledger.stage(self.ledger.intake(wiser_claim(state="CA", source="w7")))
+        self.assertTrue(any(f.startswith("WISeR BLOCKED") for f in findings))
+
+    def test_claim_without_state_is_held_for_review(self):
         claim = wiser_claim(source="w4")
         del claim["state"]
-        self.assertEqual([], wiser_check(claim))
+        findings, delivery = self.ledger.stage(self.ledger.intake(claim))
+        self.assertTrue(any("service state missing" in f for f in findings))
+        self.assertEqual("held", self.ledger.explain(delivery)["state"])
 
     def test_undecided_line_is_held_for_review(self):
         findings, delivery = self.ledger.stage(
