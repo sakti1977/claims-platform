@@ -29,6 +29,7 @@ def to_wiser_claim(claim: dict) -> Claim:
         lines=tuple(
             ClaimLine(hcpcs=line["code"], date_of_service=date.fromisoformat(claim["service_date"]))
             for line in claim["lines"]
+            if line.get("code")  # WISeR services are HCPCS-coded; revenue-only lines are not in scope
         ),
         diagnoses=frozenset(claim.get("diagnoses", [])),
         utns=tuple(claim.get("utns", [])),
