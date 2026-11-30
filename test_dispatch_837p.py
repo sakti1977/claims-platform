@@ -94,13 +94,36 @@ class DispatchWith837PTests(unittest.TestCase):
         self.assertIn("REF*F8*PAYER-A1~", body)
         self.assertNotIn(f"REF*F8*{first}~", body)
 
-    def test_incomplete_claim_is_refused_at_dispatch_and_stays_staged(self):
+    def stored_claims(self):
+        return self.ledger.db.execute("SELECT COUNT(*) FROM claim").fetchone()[0]
+
+    def test_incomplete_claim_is_refused_at_intake_and_not_stored(self):
         claim = self.claim()
         del claim["diagnoses"]
-        _, delivery = self.ledger.stage(self.ledger.intake(claim))
         with self.assertRaisesRegex(ValueError, "diagnoses"):
-            self.ledger.dispatch(delivery, self.gateway)
-        self.assertEqual(self.ledger.explain(delivery)["state"], "staged")
+            self.ledger.intake(claim)
+        self.assertEqual(self.stored_claims(), 0)
+
+    def test_revision_with_missing_fields_is_refused_at_intake(self):
+        self.sent_original()
+        revised = self.claim(2)
+        revised["billing"]["npi"] = "1234567891"  # fails the check digit
+        with self.assertRaisesRegex(ValueError, "NPI"):
+            self.ledger.intake(revised)
+        self.assertEqual(self.stored_claims(), 1)
+
+    def test_missing_submitted_at_is_refused_at_intake(self):
+        claim = self.claim()
+        del claim["submitted_at"]
+        with self.assertRaisesRegex(ValueError, "submitted_at"):
+            self.ledger.intake(claim)
+
+    def test_ledger_without_a_formatter_accepts_the_demo_claim_unchanged(self):
+        demo = Ledger(os.path.join(self._tmp.name, "demo.db"))
+        self.addCleanup(demo.db.close)
+        demo.intake({"hospital": "h", "source": "c", "revision": 1, "payer": "demo-payer",
+                     "type": "I", "service_date": "2026-11-01",
+                     "lines": [{"code": "DEMO1", "units": 1, "cents": 100}]})
 
     def test_human_gate_still_applies_to_built_claims(self):
         big = self.claim(lines=[{"code": "99213", "units": 1, "cents": 60000, "service_date": "2026-11-01"}])

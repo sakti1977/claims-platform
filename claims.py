@@ -87,6 +87,8 @@ class Ledger:
         self.checks = tuple(checks)
         self.denial_router = denial_router
         self.formatter = formatter
+        # A formatter may carry a validate(claim) hook; intake runs it before storing.
+        self.validator = getattr(formatter, "validate", None)
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
@@ -116,6 +118,8 @@ class Ledger:
             )
 
     def intake(self, claim):
+        if self.validator is not None:
+            self.validator(claim)
         key = (claim["hospital"], claim["source"], claim["revision"])
         body = encode(claim)
         with self.transaction():
