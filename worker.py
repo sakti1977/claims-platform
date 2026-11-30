@@ -51,12 +51,16 @@ class OutboxWorker:
             "SELECT delivery, attempts, last_error FROM outbox WHERE escalated=1 ORDER BY delivery"
         )]
 
-    def reopen(self, delivery_id):
+    def reopen(self, delivery_id, *, actor=None):
         """Return an escalated delivery to the queue, after a person has checked the gateway."""
-        self.ledger.db.execute(
-            "UPDATE outbox SET escalated=0, attempts=0, next_attempt=0 WHERE delivery=? AND escalated=1",
-            (delivery_id,),
-        )
+        self.ledger._check(actor, "reopen", f"delivery:{delivery_id}")
+        with self.ledger.transaction():
+            changed = self.ledger.db.execute(
+                "UPDATE outbox SET escalated=0, attempts=0, next_attempt=0 WHERE delivery=? AND escalated=1",
+                (delivery_id,),
+            ).rowcount
+            if changed:
+                self.ledger._record(actor, "reopen", f"delivery:{delivery_id}", {})
 
     def _candidates(self):
         return [dict(row) for row in self.ledger.db.execute(

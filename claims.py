@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from migrations import SchemaError, migrate
 
@@ -69,7 +70,32 @@ CREATE TABLE IF NOT EXISTS review (
 );
 """
 
-MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA)]
+AUDIT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    actor TEXT,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+"""
+
+# The role each gated action requires when a role map is in force.
+ROLE_FOR_ACTION = {
+    "approve": "approver",
+    "link": "reviewer",
+    "dismiss": "reviewer",
+    "reopen": "operator",
+    "publish": "admin",
+    "activate": "admin",
+}
+
+MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA), (4, AUDIT_SCHEMA)]
 
 
 def _check_legacy_shape(db):
@@ -88,21 +114,52 @@ def encode(value):
 
 
 class Ledger:
-    def __init__(self, path, checks=(), denial_router=None, formatter=None):
+    def __init__(self, path, checks=(), denial_router=None, formatter=None, roles=None, clock=None):
         # checks: extra scrub rules, each a function claim -> list of finding strings.
         # denial_router: classifies 835 lines; it also validates them when they arrive.
         # formatter: builds the outbound transaction, called as
         #   formatter(delivery_id, claim, kind=..., replaces=...). Defaults to the
         #   synthetic body. Production passes x12_837p.ledger_formatter.
+        # roles: actor -> set of roles. None means no authorization is enforced, but every
+        # gated action is still recorded. Production passes a role map.
+        # clock: returns the timestamp for audit rows (ISO 8601 text).
         self.checks = tuple(checks)
         self.denial_router = denial_router
         self.formatter = formatter
+        self.roles = None if roles is None else {k: set(v) for k, v in roles.items()}
+        self.clock = clock or (lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
         # A formatter may carry a validate(claim) hook; intake runs it before storing.
         self.validator = getattr(formatter, "validate", None)
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         migrate(self.db, MIGRATIONS, legacy_check=_check_legacy_shape)
+
+    def _check(self, actor, action, target):
+        """Refuse a gated action the actor lacks the role for. The refusal is recorded first."""
+        if self.roles is None:
+            return
+        allowed = self.roles.get(actor, set()) if actor else set()
+        if ROLE_FOR_ACTION[action] in allowed:
+            return
+        with self.transaction():
+            self._record(actor, f"denied:{action}", target, {})
+        raise PermissionError(f"{actor or 'anonymous'} may not {action} {target}")
+
+    def _record(self, actor, action, target, detail):
+        """Append an audit row. Call inside a transaction so the row and its action commit together."""
+        self.db.execute(
+            "INSERT INTO audit(at, actor, action, target, detail) VALUES (?,?,?,?,?)",
+            (self.clock(), actor, action, target, json.dumps(detail, sort_keys=True)),
+        )
+
+    def audit_log(self, target=None):
+        """Audit rows, oldest first. Filter by target (e.g. 'delivery:7') when given."""
+        if target is None:
+            rows = self.db.execute("SELECT * FROM audit ORDER BY id").fetchall()
+        else:
+            rows = self.db.execute("SELECT * FROM audit WHERE target=? ORDER BY id", (target,)).fetchall()
+        return [dict(row) | {"detail": json.loads(row["detail"])} for row in rows]
 
     @contextmanager
     def transaction(self):
@@ -114,11 +171,14 @@ class Ledger:
             self.db.rollback()
             raise
 
-    def publish(self, version, rules):
+    def publish(self, version, rules, *, actor=None):
+        self._check(actor, "publish", f"bundle:{version}")
         with self.transaction():
             self.db.execute("INSERT INTO bundle VALUES (?, ?)", (version, encode(rules)))
+            self._record(actor, "publish", f"bundle:{version}", {})
 
-    def activate(self, payer, version):
+    def activate(self, payer, version, *, actor=None):
+        self._check(actor, "activate", f"payer:{payer}")
         with self.transaction():
             self.db.execute(
                 """INSERT INTO route VALUES (?, ?, 1)
@@ -126,6 +186,7 @@ class Ledger:
                 SET version=excluded.version, generation=route.generation+1""",
                 (payer, version),
             )
+            self._record(actor, "activate", f"payer:{payer}", {"version": version})
 
     def intake(self, claim):
         if self.validator is not None:
@@ -402,6 +463,7 @@ class Ledger:
     def approve(self, delivery_id, approver):
         # Approval binds to the exact claim body reviewed. A later revision re-staged
         # on the same delivery does not inherit it.
+        self._check(approver, "approve", f"delivery:{delivery_id}")
         with self.transaction():
             row = self.db.execute(
                 """SELECT claim.body FROM delivery JOIN claim ON claim.id=delivery.claim
@@ -415,6 +477,7 @@ class Ledger:
                 SET approver=excluded.approver, digest=excluded.digest""",
                 (delivery_id, approver, digest(row["body"])),
             )
+            self._record(approver, "approve", f"delivery:{delivery_id}", {"digest": digest(row["body"])})
 
     def dry_run_scrub(self, claim_id, proposed):
         # Read-only: evaluates a proposed claim body under the active bundle, writes nothing.
@@ -466,6 +529,7 @@ class Ledger:
         the review record."""
         if not reviewer:
             raise ValueError("A reviewer is required")
+        self._check(reviewer, "link", f"response:{sender}/{event_id}")
         with self.transaction():
             resp = self.db.execute(
                 "SELECT body, delivery FROM response WHERE sender=? AND event_id=?",
@@ -500,12 +564,15 @@ class Ledger:
                 reviewer=excluded.reviewer, reason=excluded.reason, delivery=excluded.delivery""",
                 (sender, event_id, reviewer, reason, delivery_id),
             )
+            self._record(reviewer, "link", f"response:{sender}/{event_id}",
+                         {"delivery": delivery_id, "reason": reason})
 
     def dismiss_response(self, sender, event_id, *, reviewer, reason):
         """A person closes an unmatched response with a stated reason. It stays unlinked, and
         automatic matching skips it from then on."""
         if not reviewer or not reason:
             raise ValueError("A reviewer and a reason are required to dismiss a response")
+        self._check(reviewer, "dismiss", f"response:{sender}/{event_id}")
         with self.transaction():
             resp = self.db.execute(
                 "SELECT delivery FROM response WHERE sender=? AND event_id=?", (sender, event_id)
@@ -520,6 +587,7 @@ class Ledger:
                 reviewer=excluded.reviewer, reason=excluded.reason, delivery=NULL""",
                 (sender, event_id, reviewer, reason),
             )
+            self._record(reviewer, "dismiss", f"response:{sender}/{event_id}", {"reason": reason})
 
     def explain(self, delivery_id):
         row = self.db.execute(

@@ -24,7 +24,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_fresh_file_reaches_latest_version(self):
         Ledger(self.path)
-        self.assertEqual(self._version(), 3)
+        self.assertEqual(self._version(), 4)
         conn = sqlite3.connect(self.path)
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         conn.close()
@@ -33,7 +33,7 @@ class MigrationTests(unittest.TestCase):
     def test_reopening_is_a_no_op(self):
         Ledger(self.path)
         Ledger(self.path)
-        self.assertEqual(self._version(), 3)
+        self.assertEqual(self._version(), 4)
 
     def test_future_version_is_refused(self):
         conn = sqlite3.connect(self.path)
