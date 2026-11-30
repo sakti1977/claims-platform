@@ -455,14 +455,15 @@ def evaluate(claim, rules):
     for field in rules.get("required", []):
         if not claim.get(field):
             findings.append(f"Missing payer-required field: {field}")
-    codes = {line["code"] for line in claim["lines"]}
+    # Revenue-only institutional lines carry no HCPCS code and cannot match a code edit.
+    codes = {line.get("code") for line in claim["lines"]}
     for rule in rules.get("edits", []):
         if not rule["start"] <= claim["service_date"] <= rule["end"]:
             continue
         if rule["type"] == "pair" and set(rule["codes"]) <= codes:
             findings.append(f'{rule["id"]}: code pair requires review')
         if rule["type"] == "units":
-            units = sum(line["units"] for line in claim["lines"] if line["code"] == rule["code"])
+            units = sum(line["units"] for line in claim["lines"] if line.get("code") == rule["code"])
             if units > rule["limit"]:
                 findings.append(f'{rule["id"]}: units exceed {rule["limit"]}')
     return findings
