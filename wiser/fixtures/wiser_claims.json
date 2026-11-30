@@ -1,0 +1,225 @@
+{
+  "_note": "Synthetic claims for WISeR end-to-end checks. No patient data. Decision date for UTN-bearing claims is 2026-03-01, so day 120 is 2026-06-29 and day 121 is 2026-06-30. Expected values follow the rules in scope.py, utn.py and claim_check.py.",
+  "cases": [
+    {
+      "id": "vagus-b1-indication-utn-valid",
+      "description": "64568 in TX with a Table B1 diagnosis and a valid UTN",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "64568", "dos": "2026-03-10"}],
+        "diagnoses": ["G40.219"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "vagus-no-indication-no-utn",
+      "description": "64568 in TX with a diagnosis outside Table B1 and no UTN",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": null,
+        "lines": [{"hcpcs": "64568", "dos": "2026-03-10"}],
+        "diagnoses": ["Z00.00"], "utns": []
+      },
+      "expected": {"verdict": "ready", "utn_required": false}
+    },
+    {
+      "id": "vagus-g47-33-excluded-with-utn",
+      "description": "64568 with G47.33 is excluded, so a UTN on the claim is an error",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "64568", "dos": "2026-03-10"}],
+        "diagnoses": ["G47.33", "G40.219"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": false, "issues_contain": ["not flagged"]}
+    },
+    {
+      "id": "vagus-no-diagnoses-needs-review",
+      "description": "64568 with no diagnoses cannot be decided",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": null,
+        "lines": [{"hcpcs": "64568", "dos": "2026-03-10"}],
+        "diagnoses": [], "utns": []
+      },
+      "expected": {"verdict": "needs_review", "utn_required": false, "issues_contain": ["could not be decided"]}
+    },
+    {
+      "id": "sacral-64561-without-64590",
+      "description": "64561 billed alone is out of scope, so the UTN on it is an error",
+      "claim": {
+        "claim_format": "CMS-1500", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "64561", "dos": "2026-03-10"}],
+        "diagnoses": ["N39.41"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": false, "issues_contain": ["not flagged"]}
+    },
+    {
+      "id": "sacral-64561-with-64590-utn-valid",
+      "description": "64561 billed with 64590 and a Table B2 diagnosis, with a valid UTN",
+      "claim": {
+        "claim_format": "CMS-1500", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "64561", "dos": "2026-03-10"}, {"hcpcs": "64590", "dos": "2026-03-10"}],
+        "diagnoses": ["R35.0"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "skin-sub-wrong-state-with-utn",
+      "description": "15275 in WA is outside the four skin substitute states, so the UTN is an error",
+      "claim": {
+        "claim_format": "UB-04", "state": "WA", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "15275", "dos": "2026-03-10"}],
+        "diagnoses": ["I87.011"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": false, "issues_contain": ["not flagged"]}
+    },
+    {
+      "id": "skin-sub-in-scope-missing-utn",
+      "description": "15275 in TX with a Table B3 diagnosis and no UTN",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": null,
+        "lines": [{"hcpcs": "15275", "dos": "2026-03-10"}],
+        "diagnoses": ["I87.011"], "utns": []
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["no UTN"]}
+    },
+    {
+      "id": "skin-sub-in-scope-utn-valid",
+      "description": "15275 in NJ with a Table B3 diagnosis and a valid UTN",
+      "claim": {
+        "claim_format": "837I", "state": "NJ", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "15275", "dos": "2026-03-10"}],
+        "diagnoses": ["E11.621"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "hypoglossal-c8007-before-effective-date",
+      "description": "C8007 before 6 April 2026 is out of scope, with no UTN",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": null,
+        "lines": [{"hcpcs": "C8007", "dos": "2026-04-05"}],
+        "diagnoses": ["G47.30"], "utns": []
+      },
+      "expected": {"verdict": "ready", "utn_required": false}
+    },
+    {
+      "id": "hypoglossal-c8007-after-effective-date-utn-valid",
+      "description": "C8007 on 1 May 2026 is in scope, with a valid UTN",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": "2026-04-20",
+        "lines": [{"hcpcs": "C8007", "dos": "2026-05-01"}],
+        "diagnoses": ["G47.30"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "knee-arthroscopy-az-missing-utn",
+      "description": "29877 in AZ needs no Appendix B diagnosis, so it is in scope and the UTN is missing",
+      "claim": {
+        "claim_format": "837P", "state": "AZ", "decision_date": null,
+        "lines": [{"hcpcs": "29877", "dos": "2026-03-10"}],
+        "diagnoses": ["M17.11"], "utns": []
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["no UTN"]}
+    },
+    {
+      "id": "mixed-claim-in-scope-line-with-utn",
+      "description": "Office visit alongside an in-scope electrical nerve stimulator, with a valid UTN",
+      "claim": {
+        "claim_format": "837P", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "99213", "dos": "2026-03-10"}, {"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "two-utns-blocked",
+      "description": "Two UTNs on one in-scope claim",
+      "claim": {
+        "claim_format": "837P", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456", "ABCDEFGH654321"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["one per claim"]}
+    },
+    {
+      "id": "malformed-utn-blocked",
+      "description": "UTN that is not 14 characters on an in-scope claim",
+      "claim": {
+        "claim_format": "CMS-1500", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": ["SHORT"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["must be 14 characters"]}
+    },
+    {
+      "id": "window-day-120-valid",
+      "description": "Last in-scope date is exactly day 120 after the decision",
+      "claim": {
+        "claim_format": "837P", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}, {"hcpcs": "63655", "dos": "2026-06-29"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "window-day-121-blocked",
+      "description": "Last in-scope date is day 121 after the decision",
+      "claim": {
+        "claim_format": "837P", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}, {"hcpcs": "63655", "dos": "2026-06-30"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["validity window"]}
+    },
+    {
+      "id": "service-before-decision-blocked",
+      "description": "In-scope service dated before the UTN decision",
+      "claim": {
+        "claim_format": "UB-04", "state": "OH", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-02-20"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["precedes"]}
+    },
+    {
+      "id": "non-participant-state-no-utn",
+      "description": "Electrical nerve stimulator in FL, a non-participant state, with no UTN",
+      "claim": {
+        "claim_format": "837P", "state": "FL", "decision_date": null,
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": []
+      },
+      "expected": {"verdict": "ready", "utn_required": false}
+    },
+    {
+      "id": "deferred-dbs-no-rule",
+      "description": "61863 (deep brain stimulation, deferred April 2026) has no active rule",
+      "claim": {
+        "claim_format": "837P", "state": "TX", "decision_date": null,
+        "lines": [{"hcpcs": "61863", "dos": "2026-06-10"}],
+        "diagnoses": ["G20"], "utns": []
+      },
+      "expected": {"verdict": "ready", "utn_required": false}
+    },
+    {
+      "id": "fiss-in-scope-utn-valid",
+      "description": "In-scope electrical nerve stimulator on a FISS record with a valid UTN",
+      "claim": {
+        "claim_format": "FISS", "state": "AZ", "decision_date": "2026-03-01",
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "ready", "utn_required": true}
+    },
+    {
+      "id": "decision-date-missing-with-in-scope-utn",
+      "description": "In-scope claim with a UTN but no decision date cannot check the window",
+      "claim": {
+        "claim_format": "837I", "state": "OH", "decision_date": null,
+        "lines": [{"hcpcs": "63655", "dos": "2026-03-10"}],
+        "diagnoses": ["G89.29"], "utns": ["ABCDEFGH123456"]
+      },
+      "expected": {"verdict": "blocked", "utn_required": true, "issues_contain": ["Cannot check"]}
+    }
+  ]
+}
