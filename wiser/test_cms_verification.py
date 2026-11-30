@@ -1,4 +1,4 @@
-"""Regression tests pinned to the CMS WISeR Provider & Supplier Guide (v6.0 tables).
+"""Regression tests pinned to the CMS WISeR Provider & Supplier Guide, Version 7.0 (July 24, 2026).
 
 Each test cites the guide item it checks. See docs/cms_verification.md for the full record.
 """
@@ -59,6 +59,13 @@ class CmsVerificationTest(unittest.TestCase):
         r = evaluate_line("64568", state=TX, date_of_service=MAR,
                           diagnoses=frozenset({"G40.219", "G47.33"}))
         self.assertEqual(ScopeStatus.OUT_OF_SCOPE, r.status)
+
+    def test_cervical_fusion_and_hypoglossal_have_no_lcd_footnote(self):
+        # Tables A11 and A12 have no LCD footnote; LCD numbers appear only in the table titles.
+        # So these codes stay in scope by code, not routed to review.
+        for code in ("22554", "64582"):
+            r = evaluate_line(code, state=TX, date_of_service=date(2026, 5, 1))
+            self.assertEqual(ScopeStatus.IN_SCOPE, r.status, code)
 
     def test_22585_is_not_in_scope(self):
         # Version 3.0 history and Appendix A: CPT 22585 removed

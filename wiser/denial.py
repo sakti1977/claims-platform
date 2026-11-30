@@ -1,11 +1,13 @@
 """WISeR denial classifier: routes adjudicated lines to the right work queue.
 
-Non-affirmations are not appealable. Their remedies are resubmission or peer-to-peer review.
-Appeal rights attach only after a service is furnished and the claim denies. So each denial
-must go to a queue that matches its remedy.
+A prior authorization non-affirmation is not appealable (Guide v7.0, Section 10). Once the
+claim is submitted and denied, that denial is an initial payment determination and carries
+appeal rights. The N210 alert on the remit ("Alert: You may appeal this decision") is printed
+on that claim denial. So an N210 denial routes to appeal review, and the non-affirmation
+itself is never routed to appeal. Each denial must go to a queue that matches its remedy.
 
 Codes come from CR 14205 / Transmittal 13652, as recorded in the research notes:
-  CARC 39 + RARC N210      pre-payment request not affirmed (MSN 16.72)
+  CARC 39 + RARC N210      claim denied after a non-affirmed request (MSN 16.72); may appeal
   CARC 16 + RARC M62       additional documentation request not answered (MSN 16.74)
   CARC 284 + RARC MA130    UTN mismatch on the claim (MSN 16.xx, claim correction)
   CARC 50 + MSN 16.26      associated service denied because its primary WISeR service was not
@@ -22,11 +24,10 @@ from enum import Enum
 
 class Queue(Enum):
     NONE = "none"
-    NON_AFFIRMATION = "non_affirmation"        # resubmit or peer-to-peer; not appealable
     ADR_RESPONSE = "adr_response"              # documentation request, respond within 45 days
     CLAIM_CORRECTION = "claim_correction"      # fix UTN and resubmit the claim
     FOLLOW_PRIMARY = "follow_primary"          # resolve the primary WISeR service first
-    APPEAL_REVIEW = "appeal_review"            # post-payment denial on furnished service
+    APPEAL_REVIEW = "appeal_review"            # claim denial with appeal rights (N210 or furnished in-scope CO)
     MANUAL_REVIEW = "manual_review"            # no rule matched
 
 
@@ -86,9 +87,10 @@ def classify_line(line: LineAdjudication) -> DenialClass:
                 flags.append("No ABN on file before furnishing a non-affirmed service")
             if line.ga_modifier is False:
                 flags.append("GA modifier missing on a non-affirmed service")
-        return DenialClass(line.hcpcs, Queue.NON_AFFIRMATION,
-                           "CARC 39 / N210: pre-payment request not affirmed",
-                           "Resubmit with new documentation or request peer-to-peer review; not appealable",
+        return DenialClass(line.hcpcs, Queue.APPEAL_REVIEW,
+                           "CARC 39 / N210: claim denied after a non-affirmed prior authorization",
+                           "Appeal the claim denial (N210: you may appeal this decision). The prior "
+                           "authorization decision itself is not appealable.",
                            tuple(flags))
 
     if line.group_code == "CO" and line.in_scope and line.furnished:
