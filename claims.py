@@ -50,9 +50,11 @@ def encode(value):
 
 
 class Ledger:
-    def __init__(self, path, checks=()):
+    def __init__(self, path, checks=(), denial_router=None):
         # checks: extra scrub rules, each a function claim -> list of finding strings.
+        # denial_router: classifies 835 lines; it also validates them when they arrive.
         self.checks = tuple(checks)
+        self.denial_router = denial_router
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
@@ -180,6 +182,18 @@ class Ledger:
                 target["claim"], target, run, "staged", "void", target["seq"] + 1, target["id"]
             )
 
+    def _denial_routes(self, delivery_id):
+        if self.denial_router is None:
+            return []
+        routes = []
+        for row in self.db.execute(
+            "SELECT body FROM response WHERE delivery=? AND kind='835' ORDER BY rowid",
+            (delivery_id,),
+        ):
+            lines = json.loads(row["body"]).get("lines", [])
+            routes.extend(self.denial_router(lines))
+        return routes
+
     def _findings(self, claim, rules):
         findings = evaluate(claim, rules)
         for check in self.checks:
@@ -282,6 +296,8 @@ class Ledger:
             raise ValueError("Unsupported response kind")
         if kind == "277CA" and event.get("status") not in {"accepted", "rejected"}:
             raise ValueError("277CA must carry status accepted or rejected")
+        if kind == "835" and self.denial_router and event.get("lines"):
+            self.denial_router(event["lines"])
         key = (event["sender"], event["id"])
         body = encode(event)
         with self.transaction():
@@ -359,6 +375,7 @@ class Ledger:
             "findings": json.loads(row["findings"]),
             "human_approved": self._approved(delivery_id, row["claim_body"]),
             "payer_outcome": self._payer_outcome(delivery_id),
+            "denial_routes": self._denial_routes(delivery_id),
             "responses": [dict(r) for r in responses],
             "permission": "read-only evidence for exception triage",
         }
