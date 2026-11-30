@@ -22,6 +22,7 @@ from appendix_b import TABLE_B1_VNS, TABLE_B2_SACRAL, TABLE_B3_SKIN_SUBSTITUTE
 
 PARTICIPANT_STATES = frozenset({"TX", "OK", "NJ", "OH", "WA", "AZ"})
 SKIN_SUBSTITUTE_STATES = frozenset({"NJ", "OH", "OK", "TX"})
+MODEL_START = date(2026, 1, 15)  # services on or after this date; CMS Guide section 1.4
 HYPOGLOSSAL_C_CODE_EFFECTIVE = date(2026, 4, 6)
 EXCLUDED_DX_FOR_VAGUS = frozenset({"G47.33"})  # 64568 + G47.33 is excluded
 
@@ -53,6 +54,7 @@ class CodeRule:
     indication_table: frozenset[str] | None = None  # Appendix B diagnoses, if any
     requires_codes: frozenset[str] = frozenset()    # must be billed alongside
     effective_from: date | None = None              # for codes added later
+    needs_lcd_check: bool = False                   # indications sit in LCD articles, not here
 
 
 RULES: tuple[CodeRule, ...] = (
@@ -75,7 +77,8 @@ RULES: tuple[CodeRule, ...] = (
     CodeRule("Percutaneous vertebral augmentation", 518,
              frozenset({"22510", "22511", "22512", "22513", "22514", "22515"})),
     CodeRule("Epidural steroid injections", 517,
-             frozenset({"62321", "62323", "64479", "64480", "64483", "64484"})),
+             frozenset({"62321", "62323", "64479", "64480", "64483", "64484"}),
+             needs_lcd_check=True),  # Table A10 defers indications to LCDs L39015, L39240, L36920
     CodeRule("Cervical fusion", 519, frozenset({"22554"})),
     CodeRule("Hypoglossal nerve stimulation (OSA)", 521, frozenset({"64582"})),
     CodeRule("Hypoglossal nerve stimulation (OSA)", 521,
@@ -100,6 +103,9 @@ def evaluate_line(
     diagnoses: all ICD-10-CM codes on the claim, for Appendix B and exclusions.
     """
     state = state.upper()
+    if date_of_service < MODEL_START:
+        return ScopeResult(ScopeStatus.OUT_OF_SCOPE, None,
+                           f"Services before {MODEL_START} are not subject to WISeR")
     if state not in PARTICIPANT_STATES:
         return ScopeResult(ScopeStatus.OUT_OF_SCOPE, None,
                            f"State {state} is not a WISeR participant state")
@@ -119,6 +125,9 @@ def evaluate_line(
         if hcpcs == "64568" and (diagnoses & EXCLUDED_DX_FOR_VAGUS):
             return ScopeResult(ScopeStatus.OUT_OF_SCOPE, rule.category,
                                "64568 with G47.33 is excluded")
+        if rule.needs_lcd_check:
+            return ScopeResult(ScopeStatus.NEEDS_REVIEW, rule.category,
+                               f"{hcpcs} indications are set in LCD articles, which are not encoded here")
         if rule.indication_table is not None:
             if not diagnoses:
                 return ScopeResult(ScopeStatus.NEEDS_REVIEW, rule.category,
