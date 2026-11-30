@@ -46,6 +46,10 @@ The scenario tests cover:
 - Payer-rule changes and rollback of staged work
 - Effective-dated unit and code-pair edits
 - Stale dispatch prevention after rule activation
+- Human approval bound to the reviewed claim revision
+- Responses that arrive before a send are linked when it is recorded
+- Agent guide: dry-run scrub, policy decisions, model routing, PHI-free context
+- WISeR claim checks, denial queues, and remedies
 
 ## Quick start
 
@@ -58,8 +62,12 @@ The scenario tests cover:
 ### Run the test suite
 
 ```sh
-python -m unittest -v
+pip install pytest
+python -m pytest -q          # root suite: ledger, agent guide, learning-lab test
+python -m pytest -q wiser    # WISeR claim checks, denial queues, remedies
 ```
+
+`python -m unittest -v` runs the root scenario and agent guide tests (20 tests). It does not discover the `wiser/` tests, so run those with pytest.
 
 ### Try the SQLite implementation
 
@@ -114,9 +122,13 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 
 ## Repository layout
 
-- `claims.py` — SQLite claim ledger, scrubber, outbox, response processor, and clearinghouse simulator
-- `test_claims.py` — scenario-oriented unit tests
-- `learning/` — FastAPI, PostgreSQL, worker, and Docker Compose lab
+- `claims.py` — SQLite claim ledger, scrubber, human approval gate, outbox, response processor, and clearinghouse simulator
+- `agent_policy.py` — dry-run decision: hold, commit candidate, or escalate
+- `model_router.py` — routes held claims to a model tier by complexity
+- `agent_context.py` — allowlisted, PHI-free view of a claim for agent prompts
+- `wiser/` — WISeR UTN, scope, denial, and remedy checks on synthetic claims
+- `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
+- `learning/` — FastAPI, PostgreSQL, worker, and Docker Compose lab; it reuses the 837 formatter from `claims.py` but keeps its own state machine
 - `docs/design.md` — implementation details and production design targets
 - `docs/claims-workflow.html` — interactive workflow replay
 
