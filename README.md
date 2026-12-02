@@ -156,9 +156,13 @@ These are engineering targets, not measured benchmark results.
 
 ## Scope and limitations
 
-This repository is a reference and simulation. It does not include production EHR adapters, licensed X12 tooling, real payer mappings, authentication, deployment infrastructure, or a complete 5010 implementation. X12 support covers envelopes and 999 acknowledgments only; 837 content, 277CA and 835 are not parsed or validated.
+This repository is a reference and simulation. It does not include production EHR adapters, licensed X12 tooling, real payer mappings, authentication, deployment infrastructure, or a complete 5010 implementation. X12 support covers envelopes and 999 acknowledgments, 837P and 837I claim builders, and 277CA and 835 readers. None of it is validated against the licensed 5010 guide or a payer's companion guide, and the segment positions have not been checked against a real payer file.
 
 Use the implementation to study transaction boundaries and failure handling. Replace the synthetic envelope and response dictionaries with validated production translators and regulated partner integrations before real-world use.
+
+## License
+
+Copyright 2026 Sakti Bagchi. Licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE).
 
 ## Further reading
 
