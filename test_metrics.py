@@ -12,7 +12,8 @@ class MetricsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         path = lambda name: os.path.join(self._tmp.name, name)
-        self.ledger = Ledger(path("ledger.db"))
+        self.moment = "2026-12-01T10:00:00+00:00"
+        self.ledger = Ledger(path("ledger.db"), clock=lambda: self.moment)
         self.inner = SimulatedClearinghouse(path("gateway.db"))
         self.ledger.publish("v1", {})
         self.ledger.activate("demo-payer", "v1")
@@ -72,6 +73,37 @@ class MetricsTests(unittest.TestCase):
         counts = snapshot(self.ledger)
         self.assertEqual(counts["review_queue"], 1)
         self.assertTrue(any("review" in line for line in alerts(counts)))
+
+    def test_oldest_open_age_uses_creation_time(self):
+        self.stage()
+        self.moment = "2026-12-01T10:30:00+00:00"
+        self.stage()
+        counts = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(counts["oldest_open_seconds"], 3600)
+        self.assertEqual(counts["untimed"], 0)
+
+    def test_receipt_time_is_measured_from_creation(self):
+        delivery_id = self.stage()
+        self.moment = "2026-12-01T10:02:30+00:00"
+        self.ledger.dispatch(delivery_id, self.inner)
+        counts = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(counts["receipts_timed"], 1)
+        self.assertEqual(counts["receipt_seconds_max"], 150)
+        self.assertIsNone(counts["oldest_open_seconds"])
+
+    def test_legacy_rows_without_timestamps_are_untimed_not_guessed(self):
+        self.stage()
+        self.ledger.db.execute("UPDATE delivery SET created_at=NULL")
+        counts = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(counts["untimed"], 1)
+        self.assertIsNone(counts["oldest_open_seconds"])
+
+    def test_held_age_alert_only_when_over_the_limit(self):
+        self.stage()
+        counts = snapshot(self.ledger, now="2026-12-01T10:10:00+00:00")
+        self.assertEqual(alerts(counts, held_age_limit_seconds=900), [])
+        counts = snapshot(self.ledger, now="2026-12-01T10:30:00+00:00")
+        self.assertTrue(any("seconds old" in line for line in alerts(counts, held_age_limit_seconds=900)))
 
     def test_snapshot_does_not_change_the_ledger(self):
         self.stage()
