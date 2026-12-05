@@ -95,7 +95,15 @@ ROLE_FOR_ACTION = {
     "activate": "admin",
 }
 
-MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA), (4, AUDIT_SCHEMA)]
+# Version 5: delivery timestamps for operational metrics (metrics.py). Rows that existed
+# before this version keep NULL, and metrics reports them as having no known age.
+DELIVERY_TIMES_SCHEMA = """
+ALTER TABLE delivery ADD COLUMN created_at TEXT;
+ALTER TABLE delivery ADD COLUMN received_at TEXT;
+"""
+
+MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA), (4, AUDIT_SCHEMA),
+              (5, DELIVERY_TIMES_SCHEMA)]
 
 
 def _check_legacy_shape(db):
@@ -344,10 +352,10 @@ class Ledger:
 
     def _insert_delivery(self, claim_id, row, run, state, kind, seq, supersedes):
         return self.db.execute(
-            """INSERT INTO delivery(claim,hospital,source,payer,scrub,state,kind,seq,supersedes)
-            VALUES (?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO delivery(claim,hospital,source,payer,scrub,state,kind,seq,supersedes,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""",
             (claim_id, row["hospital"], row["source"], row["payer"], run, state,
-             kind, seq, supersedes),
+             kind, seq, supersedes, self.clock()),
         ).lastrowid
 
     def dispatch(self, delivery_id, gateway, *, lose_receipt=False):
@@ -395,7 +403,8 @@ class Ledger:
             ).fetchone()
             if row and row["state"] == "unknown" and receipt and receipt == digest(row["body"]):
                 self.db.execute(
-                    "UPDATE delivery SET state='received' WHERE id=?", (delivery_id,)
+                    "UPDATE delivery SET state='received', received_at=? WHERE id=?",
+                    (self.clock(), delivery_id),
                 )
                 self._link_responses(delivery_id, row["payer"])
                 return True
