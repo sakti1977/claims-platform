@@ -9,9 +9,16 @@ Timing uses the delivery timestamps added in schema version 5. Deliveries create
 that version have no timestamp, so they are counted as `untimed` and left out of the ages
 rather than guessed.
 """
+import json
 from datetime import datetime, timezone
 
+from timely_filing import NoRule, filing_deadline, find_rule
+
 DELIVERY_STATES = ("held", "staged", "unknown", "received")
+
+
+def _day(text):
+    return datetime.fromisoformat(text).date() if "T" in text else datetime.strptime(text, "%Y-%m-%d").date()
 
 
 def _parse(text):
@@ -21,12 +28,14 @@ def _parse(text):
     return moment
 
 
-def snapshot(ledger, *, now=None):
+def snapshot(ledger, *, now=None, payer_names=None):
     """Return a dict of counts and timings. Every key is present even when zero or None.
 
     now: an ISO 8601 timestamp to measure ages against. Defaults to the current time.
+    payer_names: maps ledger payer IDs to the payer names used in timely_filing rules.
     """
     db = ledger.db
+    payer_names = payer_names or {}
     now_moment = _parse(now) if now else datetime.now(timezone.utc)
     states = {state: 0 for state in DELIVERY_STATES}
     for state, count in db.execute("SELECT state, COUNT(*) FROM delivery GROUP BY state"):
@@ -58,6 +67,29 @@ def snapshot(ledger, *, now=None):
         "SELECT COUNT(*) FROM delivery WHERE created_at IS NULL"
     ).fetchone()[0]
 
+    deadline_days = []
+    no_rule = 0
+    for (body,) in db.execute(
+        """SELECT claim.body FROM delivery JOIN claim ON claim.id=delivery.claim
+        WHERE delivery.state IN ('held','staged')"""
+    ):
+        claim = json.loads(body)
+        try:
+            rule = find_rule(
+                payer_names.get(claim.get("payer"), claim.get("payer")),
+                claim.get("product", "commercial"),
+                claim.get("network"),
+                claim.get("state"),
+            )
+            deadline = filing_deadline(
+                rule,
+                service_date=_day(claim["service_date"]),
+                last_service_date=_day(claim["last_service_date"]) if claim.get("last_service_date") else None,
+            )
+            deadline_days.append((deadline - now_moment.date()).days)
+        except (NoRule, KeyError, ValueError):
+            no_rule += 1
+
     return {
         "deliveries": states,
         "unknown_unconfirmed": states["unknown"],
@@ -68,10 +100,13 @@ def snapshot(ledger, *, now=None):
         "receipts_timed": len(receipt_seconds),
         "receipt_seconds_max": max(receipt_seconds) if receipt_seconds else None,
         "untimed": untimed,
+        "filing_days_left_min": min(deadline_days) if deadline_days else None,
+        "filing_deadlines_checked": len(deadline_days),
+        "filing_no_rule": no_rule,
     }
 
 
-def alerts(counts, *, held_age_limit_seconds=None):
+def alerts(counts, *, held_age_limit_seconds=None, filing_warning_days=None):
     """Plain-language alerts for the counts. An empty list means nothing needs a person."""
     found = []
     if counts["escalated"]:
@@ -85,5 +120,15 @@ def alerts(counts, *, held_age_limit_seconds=None):
         found.append(
             f"Oldest held or staged claim is {int(counts['oldest_open_seconds'])} seconds old, "
             f"over the {int(held_age_limit_seconds)} second limit."
+        )
+    if (filing_warning_days is not None and counts["filing_days_left_min"] is not None
+            and counts["filing_days_left_min"] <= filing_warning_days):
+        found.append(
+            f"A held or staged claim reaches its filing deadline in "
+            f"{counts['filing_days_left_min']} day(s)."
+        )
+    if counts["filing_no_rule"]:
+        found.append(
+            f"{counts['filing_no_rule']} held or staged claim(s) have no verified filing rule."
         )
     return found

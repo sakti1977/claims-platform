@@ -16,7 +16,7 @@ class MetricsTests(unittest.TestCase):
         self.ledger = Ledger(path("ledger.db"), clock=lambda: self.moment)
         self.inner = SimulatedClearinghouse(path("gateway.db"))
         self.ledger.publish("v1", {})
-        self.ledger.activate("demo-payer", "v1")
+        self.ledger.activate("Cigna", "v1")
         self.clock = Clock()
         self.counter = 0
 
@@ -27,7 +27,8 @@ class MetricsTests(unittest.TestCase):
         self.counter += 1
         claim_id = self.ledger.intake({
             "hospital": "demo-hospital", "source": f"claim-{self.counter:03d}", "revision": 1,
-            "payer": "demo-payer", "type": "I", "service_date": "2026-11-01",
+            "payer": "Cigna", "network": "participating", "type": "I",
+            "service_date": "2026-11-01",
             "lines": [{"code": "DEMO1", "units": 1, "cents": 12000}],
         })
         _, delivery_id = self.ledger.stage(claim_id)
@@ -104,6 +105,32 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(alerts(counts, held_age_limit_seconds=900), [])
         counts = snapshot(self.ledger, now="2026-12-01T10:30:00+00:00")
         self.assertTrue(any("seconds old" in line for line in alerts(counts, held_age_limit_seconds=900)))
+
+    def test_days_left_to_filing_deadline(self):
+        self.stage()  # service 2026-11-01, Cigna participating: 90 days -> 2027-01-30
+        counts = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(counts["filing_days_left_min"], 60)
+        self.assertEqual(counts["filing_deadlines_checked"], 1)
+        self.assertEqual(counts["filing_no_rule"], 0)
+
+    def test_filing_warning_fires_inside_the_window_only(self):
+        self.stage()
+        far = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(alerts(far, filing_warning_days=14), [])
+        near = snapshot(self.ledger, now="2027-01-20T11:00:00+00:00")
+        self.assertTrue(any("filing deadline" in line for line in alerts(near, filing_warning_days=14)))
+
+    def test_claim_without_a_rule_is_counted_not_dropped(self):
+        self.ledger.activate("Nobody Health", "v1")
+        claim_id = self.ledger.intake({
+            "hospital": "demo-hospital", "source": "no-rule", "revision": 1,
+            "payer": "Nobody Health", "type": "I", "service_date": "2026-11-01",
+            "lines": [{"code": "DEMO1", "units": 1, "cents": 1000}],
+        })
+        self.ledger.stage(claim_id)
+        counts = snapshot(self.ledger, now="2026-12-01T11:00:00+00:00")
+        self.assertEqual(counts["filing_no_rule"], 1)
+        self.assertTrue(any("no verified filing rule" in line for line in alerts(counts)))
 
     def test_snapshot_does_not_change_the_ledger(self):
         self.stage()
