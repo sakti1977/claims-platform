@@ -23,6 +23,16 @@ DMEPOS Jurisdiction List. A code that is not on it belongs to the regional contr
 listed codes are conditional ("Part B MAC if incident to a physician's service. If other, DME
 MAC"). Those need a person's decision on the line: "jurisdiction": "part_b" or "dme".
 
+Two helpers go further than checking the claim against itself:
+
+  readdress(claim)       before intake: when an equipment claim names the wrong equipment region,
+                         corrects the payer and keeps the old one in "readdressed_from". Medicare
+                         reroutes these electronic claims itself (section 10.1.9), so a hold would
+                         only add delay. Any other mismatch is left for medicare_check to hold.
+  address_check(lookup)  a second ledger check: holds an equipment claim whose patient state
+                         differs from the state on record. A claim that is consistent but wrong
+                         passes every other check here.
+
 Not covered: home health and hospice, railroad retirement and mine worker beneficiaries,
 institutional providers assigned to a contract outside their state, and the state exceptions
 for services outside the physician fee schedule. This decides where a claim belongs. It does
@@ -187,3 +197,48 @@ def medicare_check(claim):
         return [f"Medicare routing: addressed to {claim['payer']}, belongs to {target.payer} "
                 f"({target.reason})"]
     return []
+
+
+def readdress(claim):
+    """Return the claim, sent to the right equipment region if only the region was wrong."""
+    regions = {f"{PAYER_PREFIX}-{contract}" for contract in DME_CONTRACTS}
+    if claim["payer"] not in regions:
+        return claim
+    try:
+        target = route(claim)
+    except CannotRoute:
+        return claim
+    if target.payer == claim["payer"] or target.payer not in regions:
+        return claim
+    return {**claim, "payer": target.payer, "readdressed_from": claim["payer"]}
+
+
+def address_check(lookup):
+    """Build a ledger check that compares the patient's state with an independent record.
+
+    lookup(member_id) returns the two-letter state on record, or None when there is none. The
+    record must come from outside the claim, such as registration or Medicare's 271 eligibility
+    response. A 271 reader must return None, not MD, when N301 is "Refer to MSG for Subscriber
+    address": Medicare fills in Baltimore, MD when it cannot format the real address.
+
+    A patient with no record is not held. A person who has confirmed the claim's address, for
+    example after a move, sets subscriber "address_confirmed": True.
+    """
+    def check(claim):
+        if not claim["payer"].startswith(PAYER_PREFIX) or claim["type"] == "I":
+            return []
+        try:
+            if route(claim).contract not in DME_CONTRACTS:
+                return []
+        except CannotRoute:
+            return []  # medicare_check reports it
+        subscriber = claim["subscriber"]
+        if subscriber.get("address_confirmed") is True:
+            return []
+        on_claim = _state(claim, "subscriber")
+        on_record = lookup(subscriber.get("member_id"))
+        if on_record is None or on_record == on_claim:
+            return []
+        return [f"Medicare routing: the claim says the patient lives in {on_claim}, the record says "
+                f"{on_record}; confirm the permanent address"]
+    return check

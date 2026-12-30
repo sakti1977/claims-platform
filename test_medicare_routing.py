@@ -7,7 +7,8 @@ from pathlib import Path
 import medicare_routing
 from claims import Ledger, SimulatedClearinghouse
 from medicare_routing import (
-    AB_CONTRACTS, CODE_LISTS, DME_CONTRACTS, CannotRoute, load_code_list, medicare_check, route,
+    AB_CONTRACTS, CODE_LISTS, DME_CONTRACTS, CannotRoute, address_check, load_code_list,
+    medicare_check, readdress, route,
 )
 
 # Synthetic. Walter lives in Florida and is treated in Indiana and Ohio.
@@ -163,6 +164,56 @@ class LedgerTest(unittest.TestCase):
 
     def test_other_payers_are_not_checked(self):
         self.assertEqual(([], "staged"), self.stage(claim("A4206", payer="demo-payer"))[::2])
+
+
+class ReaddressTest(unittest.TestCase):
+    def test_wrong_equipment_region_is_corrected_and_recorded(self):
+        original = claim("K0001", payer="MEDICARE-DME-B")
+        fixed = readdress(original)
+        self.assertEqual(("MEDICARE-DME-C", "MEDICARE-DME-B"),
+                         (fixed["payer"], fixed["readdressed_from"]))
+        self.assertEqual([], medicare_check(fixed))
+        self.assertEqual("MEDICARE-DME-B", original["payer"])
+
+    def test_nothing_else_is_changed(self):
+        unchanged = {
+            "already right": claim("K0001", payer="MEDICARE-DME-C"),
+            "wheelchair at a regional contractor": claim("K0001", payer="MEDICARE-J15"),
+            "visit at an equipment region": claim(payer="MEDICARE-DME-B"),
+            "no address": claim("K0001", payer="MEDICARE-DME-B", subscriber={}),
+            "other payer": claim("K0001", payer="demo-payer"),
+        }
+        for name, item in unchanged.items():
+            with self.subTest(name):
+                self.assertEqual(item, readdress(item))
+
+
+class AddressCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.check = address_check({"WALTER": "FL"}.get)
+
+    def wheelchair(self, state, payer, member="WALTER", **subscriber):
+        return claim("K0001", payer=payer, subscriber={
+            "member_id": member, "address": {"state": state}, **subscriber})
+
+    def test_consistent_but_wrong_address_is_caught_only_by_the_record(self):
+        wrong = self.wheelchair("OH", "MEDICARE-DME-B")
+        self.assertEqual([], medicare_check(wrong))
+        self.assertIn("the record says FL", self.check(wrong)[0])
+
+    def test_matching_address_passes(self):
+        self.assertEqual([], self.check(self.wheelchair("FL", "MEDICARE-DME-C")))
+
+    def test_a_confirmed_move_passes(self):
+        moved = self.wheelchair("OH", "MEDICARE-DME-B", address_confirmed=True)
+        self.assertEqual([], self.check(moved))
+
+    def test_patient_without_a_record_is_not_held(self):
+        self.assertEqual([], self.check(self.wheelchair("OH", "MEDICARE-DME-B", member="NEW")))
+
+    def test_visit_in_another_state_is_not_affected(self):
+        visit = claim(subscriber={"member_id": "WALTER", "address": {"state": "OH"}})
+        self.assertEqual([], self.check(visit))
 
 
 if __name__ == "__main__":
