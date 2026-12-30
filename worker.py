@@ -6,6 +6,8 @@ schedules cannot run two passes at once.
 - A staged delivery is sent with Ledger.dispatch, which re-checks human approval and the
   active rule generation. A send the ledger refuses is recorded and does not use up an
   attempt.
+- A delivery whose provider is not enrolled with the payer's door stays staged and is only
+  counted ("door_closed"). It goes out on the first pass after the enrollment is active.
 - A send that fails after the payload may have reached the gateway leaves the delivery
   'unknown'. An unknown delivery is never sent again. The worker only asks the gateway
   whether it stored the payload (Ledger.reconcile).
@@ -13,6 +15,8 @@ schedules cannot run two passes at once.
   escalated, and a person must check the gateway and then call reopen().
 """
 import time
+
+from claims import DoorClosed
 
 BASE_BACKOFF_SECONDS = 60
 MAX_BACKOFF_SECONDS = 3600
@@ -35,7 +39,8 @@ class OutboxWorker:
     def run_once(self):
         """Process every due delivery once. Returns counts for this pass."""
         now = self.clock()
-        report = {"sent": 0, "waiting": 0, "blocked": 0, "retry": 0, "escalated": 0}
+        report = {"sent": 0, "waiting": 0, "blocked": 0, "retry": 0, "escalated": 0,
+                  "door_closed": 0}
         for item in self._candidates():
             if item["next_attempt"] > now:
                 report["waiting"] += 1
@@ -82,6 +87,10 @@ class OutboxWorker:
         delivery_id = item["id"]
         try:
             self.ledger.dispatch(delivery_id, self.gateway)
+        except DoorClosed:
+            self._clear(delivery_id)  # drop an older refusal; the claim itself is ready
+            report["door_closed"] += 1
+            return
         except Exception as exc:
             if self._state(delivery_id) == "staged":
                 # Refused before anything was sent (approval missing, rule generation changed).

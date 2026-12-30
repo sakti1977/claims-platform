@@ -2,7 +2,7 @@
 
 snapshot() only runs SELECT statements. It reports counts that a person or an alert
 needs to act on: deliveries by state, sends the gateway never confirmed, escalations
-waiting for a person, unmatched responses in the review queue, and timing for held and
+waiting for a person, claims waiting for an enrollment, unmatched responses in the review queue, and timing for held and
 staged deliveries and for receipts.
 
 Timing uses the delivery timestamps added in schema version 5. Deliveries created before
@@ -96,6 +96,7 @@ def snapshot(ledger, *, now=None, payer_names=None):
         "escalated": escalated,
         "retrying": retrying,
         "review_queue": unmatched,
+        "closed_doors": ledger.waiting_at_doors(),
         "oldest_open_seconds": oldest_open,
         "receipts_timed": len(receipt_seconds),
         "receipt_seconds_max": max(receipt_seconds) if receipt_seconds else None,
@@ -115,6 +116,12 @@ def alerts(counts, *, held_age_limit_seconds=None, filing_warning_days=None):
         found.append(f"{counts['unknown_unconfirmed']} send(s) unconfirmed: reconciliation pending.")
     if counts["review_queue"]:
         found.append(f"{counts['review_queue']} unmatched response(s) waiting for review.")
+    for door in counts["closed_doors"]:
+        found.append(
+            f"{door['door']} enrollment for {door['hospital']} is {door['status']}: "
+            f"{door['claims']} ready claim(s) waiting, oldest service date "
+            f"{door['oldest_service_date']}."
+        )
     if (held_age_limit_seconds is not None and counts["oldest_open_seconds"] is not None
             and counts["oldest_open_seconds"] > held_age_limit_seconds):
         found.append(

@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from medicare_routing import door_for
 from migrations import SchemaError, migrate
 
 
@@ -93,6 +94,7 @@ ROLE_FOR_ACTION = {
     "reopen": "operator",
     "publish": "admin",
     "activate": "admin",
+    "enroll": "admin",
 }
 
 # Version 5: delivery timestamps for operational metrics (metrics.py). Rows that existed
@@ -102,8 +104,22 @@ ALTER TABLE delivery ADD COLUMN created_at TEXT;
 ALTER TABLE delivery ADD COLUMN received_at TEXT;
 """
 
+# Version 6: EDI enrollment, one row per provider and door (medicare_routing.door_for). It is
+# a fact about the provider, not the claim, so claims waiting for it stay staged.
+ENROLLMENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS enrollment (
+    hospital TEXT NOT NULL, door TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','active','ended')),
+    PRIMARY KEY(hospital, door)
+);
+"""
+
 MIGRATIONS = [(1, SCHEMA), (2, OUTBOX_SCHEMA), (3, REVIEW_SCHEMA), (4, AUDIT_SCHEMA),
-              (5, DELIVERY_TIMES_SCHEMA)]
+              (5, DELIVERY_TIMES_SCHEMA), (6, ENROLLMENT_SCHEMA)]
+
+
+class DoorClosed(ValueError):
+    """The claim is ready, but the provider has no active enrollment for its payer's door."""
 
 
 def _check_legacy_shape(db):
@@ -195,6 +211,53 @@ class Ledger:
                 (payer, version),
             )
             self._record(actor, "activate", f"payer:{payer}", {"version": version})
+
+    def set_enrollment(self, hospital, door, status, *, actor=None):
+        """Record a provider's EDI enrollment: 'pending', 'active' or 'ended'.
+
+        Making it active releases every waiting claim on the next worker pass.
+        """
+        target = f"enrollment:{hospital}:{door}"
+        self._check(actor, "enroll", target)
+        with self.transaction():
+            self.db.execute(
+                """INSERT INTO enrollment VALUES (?,?,?)
+                ON CONFLICT(hospital, door) DO UPDATE SET status=excluded.status""",
+                (hospital, door, status),
+            )
+            self._record(actor, "enroll", target, {"status": status})
+
+    def closed_door(self, hospital, payer):
+        """Why this provider cannot send to this payer yet: (door, status), or None if it can."""
+        door = door_for(payer)
+        if door is None:
+            return None
+        row = self.db.execute(
+            "SELECT status FROM enrollment WHERE hospital=? AND door=?", (hospital, door)
+        ).fetchone()
+        status = row["status"] if row else "missing"
+        return None if status == "active" else (door, status)
+
+    def waiting_at_doors(self):
+        """One entry per provider and closed door, with the claims that are ready behind it."""
+        waiting = {}
+        for row in self.db.execute(
+            """SELECT delivery.hospital, delivery.payer, COUNT(*) AS claims,
+            MIN(json_extract(claim.body,'$.service_date')) AS oldest
+            FROM delivery JOIN claim ON claim.id=delivery.claim
+            WHERE delivery.state='staged' GROUP BY delivery.hospital, delivery.payer"""
+        ).fetchall():
+            closed = self.closed_door(row["hospital"], row["payer"])
+            if closed is None:
+                continue
+            door, status = closed
+            entry = waiting.setdefault((row["hospital"], door), {
+                "hospital": row["hospital"], "door": door, "status": status,
+                "claims": 0, "oldest_service_date": row["oldest"],
+            })
+            entry["claims"] += row["claims"]
+            entry["oldest_service_date"] = min(entry["oldest_service_date"], row["oldest"])
+        return [waiting[key] for key in sorted(waiting)]
 
     def intake(self, claim):
         if self.validator is not None:
@@ -370,6 +433,9 @@ class Ledger:
             ).fetchone()
             if row is None or row["state"] != "staged" or row["checked"] != row["active"]:
                 raise ValueError("Delivery must be staged under the active rule bundle")
+            closed = self.closed_door(row["hospital"], row["payer"])
+            if closed is not None:
+                raise DoorClosed(f"No active enrollment for {closed[0]} ({closed[1]})")
             claim = json.loads(row["claim_body"])
             needs_approval = requires_human_gate(claim) or row["kind"] == "void"
             if needs_approval and not self._approved(delivery_id, row["claim_body"]):

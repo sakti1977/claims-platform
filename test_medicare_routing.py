@@ -139,6 +139,7 @@ class LedgerTest(unittest.TestCase):
         self.ledger.publish("v1", {})
         for payer in ("MEDICARE-J8", "MEDICARE-J15", "MEDICARE-DME-C", "demo-payer"):
             self.ledger.activate(payer, "v1")
+        self.ledger.set_enrollment("harborline", "MEDICARE-CEDI", "active")
 
     def stage(self, item):
         findings, delivery = self.ledger.stage(self.ledger.intake(item))

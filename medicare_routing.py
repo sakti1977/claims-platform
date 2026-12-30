@@ -35,8 +35,8 @@ Two helpers go further than checking the claim against itself:
 
 Not covered: home health and hospice, railroad retirement and mine worker beneficiaries,
 institutional providers assigned to a contract outside their state, and the state exceptions
-for services outside the physician fee schedule. This decides where a claim belongs. It does
-not decide how to connect.
+for services outside the physician fee schedule. `door_for` says which front end a payer is
+reached through; the ledger keeps the enrollment for each door.
 """
 import csv
 import re
@@ -79,6 +79,10 @@ DME_CONTRACTS = {
 # For Part B, Arlington and Fairfax counties and the City of Alexandria belong to JL, and the
 # rest of Virginia to JM, so the state alone is not enough.
 SPLIT_PART_B_STATES = {"VA": "JL or JM, depending on the county"}
+
+# Every equipment region is reached through one shared front end. Each regional contractor has
+# its own. Manual chapter 24, section 50.4.
+EQUIPMENT_DOOR = f"{PAYER_PREFIX}-CEDI"
 
 DECISIONS = {"part_b": "regional", "dme": "equipment"}
 LISTED_CODE = re.compile(r"([A-Z])(\d{4})(?:\s*-\s*[A-Z]?(\d{4}))?")
@@ -197,6 +201,15 @@ def medicare_check(claim):
         return [f"Medicare routing: addressed to {claim['payer']}, belongs to {target.payer} "
                 f"({target.reason})"]
     return []
+
+
+def door_for(payer):
+    """The front end a provider must be enrolled with to send to this payer, or None."""
+    if not payer.startswith(PAYER_PREFIX):
+        return None
+    if payer.removeprefix(f"{PAYER_PREFIX}-") in DME_CONTRACTS:
+        return EQUIPMENT_DOOR
+    return payer
 
 
 def readdress(claim):
