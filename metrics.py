@@ -12,6 +12,7 @@ rather than guessed.
 import json
 from datetime import datetime, timezone
 
+from medicare_routing import PAYER_PREFIX
 from timely_filing import NoRule, filing_deadline, find_rule
 
 DELIVERY_STATES = ("held", "staged", "unknown", "received")
@@ -26,6 +27,28 @@ def _parse(text):
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment
+
+
+def _filing_days_left(claim, payer_names, today):
+    """Days until this claim's filing deadline. Raises NoRule when no rule is verified."""
+    payer = claim.get("payer")
+    if payer not in payer_names and str(payer).startswith(PAYER_PREFIX):
+        # Every Medicare contract follows the one national rule.
+        rule = find_rule("Medicare", "medicare")
+    else:
+        rule = find_rule(
+            payer_names.get(payer, payer),
+            claim.get("product", "commercial"),
+            claim.get("network"),
+            claim.get("state"),
+        )
+    last = claim.get("last_service_date")
+    deadline = filing_deadline(
+        rule,
+        service_date=_day(claim["service_date"]),
+        last_service_date=_day(last) if last else None,
+    )
+    return (deadline - today).days
 
 
 def snapshot(ledger, *, now=None, payer_names=None):
@@ -75,20 +98,17 @@ def snapshot(ledger, *, now=None, payer_names=None):
     ):
         claim = json.loads(body)
         try:
-            rule = find_rule(
-                payer_names.get(claim.get("payer"), claim.get("payer")),
-                claim.get("product", "commercial"),
-                claim.get("network"),
-                claim.get("state"),
-            )
-            deadline = filing_deadline(
-                rule,
-                service_date=_day(claim["service_date"]),
-                last_service_date=_day(claim["last_service_date"]) if claim.get("last_service_date") else None,
-            )
-            deadline_days.append((deadline - now_moment.date()).days)
+            deadline_days.append(_filing_days_left(claim, payer_names, now_moment.date()))
         except (NoRule, KeyError, ValueError):
             no_rule += 1
+
+    # Only Medicare payers have doors, so the national filing rule applies to each one.
+    closed_doors = [
+        door | {"filing_days_left": _filing_days_left(
+            {"payer": door["door"], "service_date": door["oldest_service_date"]},
+            {}, now_moment.date())}
+        for door in ledger.waiting_at_doors()
+    ]
 
     return {
         "deliveries": states,
@@ -96,7 +116,7 @@ def snapshot(ledger, *, now=None, payer_names=None):
         "escalated": escalated,
         "retrying": retrying,
         "review_queue": unmatched,
-        "closed_doors": ledger.waiting_at_doors(),
+        "closed_doors": closed_doors,
         "oldest_open_seconds": oldest_open,
         "receipts_timed": len(receipt_seconds),
         "receipt_seconds_max": max(receipt_seconds) if receipt_seconds else None,
@@ -119,8 +139,8 @@ def alerts(counts, *, held_age_limit_seconds=None, filing_warning_days=None):
     for door in counts["closed_doors"]:
         found.append(
             f"{door['door']} enrollment for {door['hospital']} is {door['status']}: "
-            f"{door['claims']} ready claim(s) waiting, oldest service date "
-            f"{door['oldest_service_date']}."
+            f"{door['claims']} ready claim(s) worth ${door['cents'] / 100:,.2f} cannot be sent. "
+            f"First filing deadline in {door['filing_days_left']} day(s)."
         )
     if (held_age_limit_seconds is not None and counts["oldest_open_seconds"] is not None
             and counts["oldest_open_seconds"] > held_age_limit_seconds):

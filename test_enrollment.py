@@ -97,13 +97,36 @@ class EnrollmentTest(unittest.TestCase):
         self.stage("MEDICARE-J8", service_date="2027-01-04")
         self.stage("MEDICARE-DME-B")
         self.stage("MEDICARE-DME-C")
-        lines = [a for a in alerts(snapshot(self.ledger)) if "enrollment" in a]
+        now = "2027-02-01T09:00:00+00:00"
+        lines = [a for a in alerts(snapshot(self.ledger, now=now)) if "enrollment" in a]
         self.assertEqual([
-            "MEDICARE-CEDI enrollment for harborline is missing: 2 ready claim(s) waiting, "
-            "oldest service date 2027-02-01.",
-            "MEDICARE-J8 enrollment for harborline is pending: 2 ready claim(s) waiting, "
-            "oldest service date 2027-01-04.",
+            "MEDICARE-CEDI enrollment for harborline is missing: 2 ready claim(s) worth "
+            "$2.00 cannot be sent. First filing deadline in 365 day(s).",
+            "MEDICARE-J8 enrollment for harborline is pending: 2 ready claim(s) worth "
+            "$2.00 cannot be sent. First filing deadline in 337 day(s).",
         ], lines)
+
+    def test_the_first_waiting_claim_raises_the_alert(self):
+        self.ledger.set_enrollment("harborline", "MEDICARE-J8", "pending")
+        self.assertEqual([], alerts(snapshot(self.ledger)))
+        self.stage("MEDICARE-J8")
+        self.assertEqual(1, len(alerts(snapshot(self.ledger, now="2027-02-01T09:00:00+00:00"))))
+
+    def test_value_counts_every_line_of_every_claim(self):
+        self.ledger.stage(self.ledger.intake({
+            "hospital": "harborline", "source": "two-lines", "revision": 1,
+            "payer": "MEDICARE-J8", "type": "P", "service_date": "2027-02-01",
+            "lines": [{"code": "A", "units": 1, "cents": 1000},
+                      {"code": "B", "units": 1, "cents": 250}],
+        }))
+        self.stage("MEDICARE-J8")
+        door = self.ledger.waiting_at_doors()[0]
+        self.assertEqual((2, 1350), (door["claims"], door["cents"]))
+
+    def test_medicare_claims_have_a_filing_deadline(self):
+        self.stage("MEDICARE-J8", service_date="2027-01-04")
+        counts = snapshot(self.ledger, now="2027-12-25T00:00:00+00:00")
+        self.assertEqual((10, 0), (counts["filing_days_left_min"], counts["filing_no_rule"]))
 
     def test_change_is_audited_and_needs_the_role(self):
         self.ledger.set_enrollment("harborline", "MEDICARE-J8", "active", actor="meera")

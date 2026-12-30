@@ -243,7 +243,9 @@ class Ledger:
         waiting = {}
         for row in self.db.execute(
             """SELECT delivery.hospital, delivery.payer, COUNT(*) AS claims,
-            MIN(json_extract(claim.body,'$.service_date')) AS oldest
+            MIN(json_extract(claim.body,'$.service_date')) AS oldest,
+            SUM((SELECT SUM(json_extract(line.value,'$.cents'))
+                 FROM json_each(claim.body,'$.lines') AS line)) AS cents
             FROM delivery JOIN claim ON claim.id=delivery.claim
             WHERE delivery.state='staged' GROUP BY delivery.hospital, delivery.payer"""
         ).fetchall():
@@ -253,9 +255,10 @@ class Ledger:
             door, status = closed
             entry = waiting.setdefault((row["hospital"], door), {
                 "hospital": row["hospital"], "door": door, "status": status,
-                "claims": 0, "oldest_service_date": row["oldest"],
+                "claims": 0, "cents": 0, "oldest_service_date": row["oldest"],
             })
             entry["claims"] += row["claims"]
+            entry["cents"] += row["cents"]
             entry["oldest_service_date"] = min(entry["oldest_service_date"], row["oldest"])
         return [waiting[key] for key in sorted(waiting)]
 
