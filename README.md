@@ -50,6 +50,7 @@ The scenario tests cover:
 - Responses that arrive before a send are linked when it is recorded
 - Agent guide: dry-run scrub, policy decisions, model routing, PHI-free context
 - WISeR claim checks, denial queues, and remedies
+- Medicare claims held when the contract is wrong or cannot be decided
 
 ## Quick start
 
@@ -66,7 +67,7 @@ python -m pytest -q          # root suite: ledger, agent guide, scenario tests
 python -m pytest -q wiser    # WISeR claim checks, denial queues, remedies
 ```
 
-`python -m unittest -v` runs the root scenario and agent guide tests (64 tests). It does not discover the `wiser/` tests, so run those with pytest.
+`python -m unittest -v` runs the root scenario and agent guide tests (227 tests). It does not discover the `wiser/` tests, so run those with pytest.
 
 CI runs both pytest suites on Python 3.10 to 3.13 for every push and pull request (`.github/workflows/tests.yml`).
 
@@ -120,6 +121,7 @@ Open [the claims workflow replay](docs/claims-workflow.html) directly in a brows
 - `audit` table — append-only record of each approval, link, dismissal, reopen, publish and activation, with actor, time and detail. `Ledger(roles=...)` refuses gated actions for actors without the role and records the refusal. Actors are caller-supplied names; there is no identity provider yet.
 - `runner.py` — runs one outbox pass per invocation under a lock (`<db>.worker.lock`), for a systemd timer or cron. Example units are in `deploy/`. Gateways: the simulated one, or `http` (`gateway_http.py`), which needs a clearinghouse that returns the SHA-256 of what it stored and has not yet been confirmed with a vendor.
 - `gateway_http.py` — HTTP gateway adapter. Confirms a send by digest, treats 5xx and timeouts as unknown outcomes, and takes an injected transport. Tested through a real local HTTP server in `test_gateway_http.py`.
+- `medicare_routing.py` — picks the Medicare contract for a claim (regional or equipment) from the service code, the service state and the patient's permanent address. Pass `Ledger(path, checks=[medicare_check])`: a claim whose payer starts with `MEDICARE` is held when it is addressed to the wrong contract or lacks the evidence to decide. The code list is the CMS DMEPOS Jurisdiction List in `data/`, chosen by service date. Tested in `test_medicare_routing.py`.
 - `x12_responses.py` — parses 277CA acknowledgments (A2 accepted; A3, A6, A7, A8 rejected) and 835 remittances (amounts, payer claim number, adjusted lines), and matches each claim to its delivery by patient control number. Unmatched claims are saved for review. Tested in `test_x12_responses.py` on synthetic interchanges.
 - `test_claims.py`, `test_agent_claims.py`, `test_guide_models.py` — scenario tests
 - `test_migrations.py`, `test_worker.py`, `test_x12.py` — tests for the three modules above
