@@ -1,8 +1,8 @@
 # What remains
 
-Status as of 2 December 2026. This list is the single place that says what is still open, why it matters, and where in the repo it lives. Items marked **Decision** need a person to choose; **Build** needs code; **Measure** needs client data.
+Status as of 30 December 2026. This list is the single place that says what is still open, why it matters, and where in the repo it lives. Items marked **Decision** need a person to choose; **Build** needs code; **Measure** needs client data.
 
-Verified locally: 299 root tests (pytest) and 103 WISeR tests pass; `python -m unittest discover` runs 196 tests. CI covers 3.10 to 3.13.
+Verified locally: 337 root tests (pytest) and 103 WISeR tests pass; `python -m unittest discover` runs 234 tests. CI covers 3.10 to 3.13.
 
 ## A. Regulatory and payer decisions
 
@@ -31,6 +31,7 @@ Verified locally: 299 root tests (pytest) and 103 WISeR tests pass; `python -m u
 | B9 | Effective-dated edit imports from authoritative sources. Bundles are versioned, but nothing imports them. | Rule updates are manual today. | `claims.py` (rule bundles, `publish` and `activate`) | Build |
 | B10 | Agent layer beyond the policy. `agent_policy.py` and `agent_context.py` are deterministic; there is no production model call path. | The agent design is not yet tested in use. | `agent_policy.py`; `agent_context.py` | Build |
 | B11 | **Done.** Apache 2.0 licence (`LICENSE`, PR #21). | Settled. | Repo root | Done |
+| B13 | **Built.** Medicare contract routing. `medicare_check` holds a Medicare claim that is addressed to the wrong contract, has no permanent patient address for equipment, mixes equipment with other services, or uses a conditional code with no decision. `readdress` corrects a wrong equipment region, and `address_check` compares the patient's state with an outside record. **Still open:** no record source is connected (registration or a 271 eligibility response); each new CMS DMEPOS Jurisdiction List has to be added by hand (only October 2026 is loaded, so earlier service dates are held); Virginia Part B needs the county; home health and hospice, railroad retirement and mine worker claims, and exceptions to the service-location rule are not covered. | A misdirected Part B or equipment claim is returned as unprocessable (Claims Processing Manual, chapter 1, section 10.1.9). | `medicare_routing.py`, `data/`, `test_medicare_routing.py` | Build (done apart from the listed gaps) |
 
 ## C. Measurements the sample cannot provide
 
